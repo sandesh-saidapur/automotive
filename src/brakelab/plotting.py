@@ -263,3 +263,103 @@ def plot_balance_migration(curves: dict, path: Path) -> None:
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# Phase 3
+# ---------------------------------------------------------------------------
+
+
+def plot_acceleration(r, path: Path, title: str) -> None:
+    """Speed with gear, engine speed and shaft torque during a full-throttle run."""
+    fig, axes = plt.subplots(3, 1, figsize=(9, 8), sharex=True)
+    axes[0].plot(r.t, r.u * 3.6, color="#2a6fdb", lw=2)
+    ax_g = axes[0].twinx()
+    ax_g.step(r.t, r.gear, color="#9a9a9a", lw=1.2, where="post")
+    ax_g.set_ylabel("Gear", color="#6b6b6b")
+    axes[0].set_ylabel("Speed (km/h)")
+    axes[1].plot(r.t, r.engine_rpm, color="#e07b39", lw=1.5)
+    axes[1].set_ylabel("Engine speed (rpm)")
+    axes[2].plot(r.t, r.shaft_torque, color="#1b9e77", lw=1.2)
+    axes[2].set_ylabel("Drive shaft torque (N\u00b7m)")
+    axes[2].set_xlabel("Time (s)")
+    for ax in axes:
+        ax.grid(alpha=0.3)
+    axes[0].set_title(title)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_shift_shock(results: dict, path: Path, shift_index: int = 1) -> None:
+    """Shaft torque around one upshift, conventional against seamless."""
+    fig, ax = plt.subplots(figsize=(9, 4.2))
+    colors = {0.0: "#1b9e77"}
+    for st, r in results.items():
+        t0 = r.shift_times[shift_index]
+        window = (r.t > t0 - 0.3) & (r.t < t0 + 1.0)
+        label = "seamless shift" if st == 0 else f"conventional shift ({st * 1000:.0f} ms)"
+        ax.plot(
+            (r.t[window] - t0) * 1000,
+            r.shaft_torque[window],
+            lw=1.6,
+            color=colors.get(st, "#d62728"),
+            label=label,
+        )
+    ax.axvline(0, color="gray", lw=0.8)
+    ax.set_xlabel(f"Time from the {shift_index + 1}-{shift_index + 2} upshift (ms)")
+    ax.set_ylabel("Drive shaft torque (N\u00b7m)")
+    ax.set_title("Road car: torque gap and shaft ringing during an upshift")
+    ax.grid(alpha=0.3)
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_shift_sweeps(rpm_points, time_sweeps: dict, path: Path) -> None:
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.2))
+    ax1.plot(
+        [p.value for p in rpm_points], [p.time for p in rpm_points], "o-", color="#2a6fdb", lw=2
+    )
+    best = min(rpm_points, key=lambda p: p.time)
+    ax1.plot(best.value, best.time, "o", color="#d62728", ms=9)
+    ax1.annotate(
+        f"best: {best.value:,.0f} rpm",
+        (best.value, best.time),
+        textcoords="offset points",
+        xytext=(0, 12),
+        ha="center",
+    )
+    ax1.set_xlabel("Upshift engine speed (rpm)")
+    ax1.set_ylabel("Time 100-300 km/h (s)")
+    ax1.set_title("Race car: when to change up")
+    ax1.grid(alpha=0.3)
+    for label, pts in time_sweeps.items():
+        ax2.plot([p.value * 1000 for p in pts], [p.time for p in pts], "o-", lw=2, label=label)
+    ax2.set_xlabel("Torque interruption per shift (ms)")
+    ax2.set_ylabel("Time lost against seamless (s)")
+    ax2.set_title("What every millisecond of shift costs")
+    ax2.grid(alpha=0.3)
+    ax2.legend(frameon=False)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_split_grip(results: dict, path: Path) -> None:
+    names = list(results)
+    times = [results[n].t[-1] for n in names]
+    yaw = [results[n].mean_yaw_moment() / 1000 for n in names]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 3.8))
+    ax1.bar(names, times, color=["#9a9a9a", "#2a6fdb", "#e07b39"])
+    ax1.set_ylabel("Time to 60 km/h (s)")
+    ax1.set_title("Traction: left rear on ice, right on dry")
+    ax2.bar(names, yaw, color=["#9a9a9a", "#2a6fdb", "#e07b39"])
+    ax2.set_ylabel("Mean yaw moment (kN\u00b7m)")
+    ax2.set_title("Stability: how hard the car pulls sideways")
+    for ax in (ax1, ax2):
+        ax.grid(axis="y", alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
