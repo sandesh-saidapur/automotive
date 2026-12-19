@@ -8,12 +8,19 @@ brakes, electric regeneration, the gearbox, clutch, drive shafts and differentia
 question it builds towards is the one race and road engineers face in every braking
 zone: how do you recover the most energy and downshift fast while keeping the car stable?
 
-This repository is at **phase 1**: a quarter-car emergency-stop model with a Pacejka
-tyre and three ABS strategies, compared on four road surfaces.
+This repository is at **phase 2**:
+
+- **Phase 1:** a quarter-car emergency-stop model with a Pacejka tyre and three ABS
+  strategies, compared on four road surfaces.
+- **Phase 2:** a two-axle car with load transfer, downforce and drag, brake balance,
+  an F1-style driver braking at the limit without ABS, and brake disc temperatures
+  with cold-carbon weakness and road-brake fade.
+
+![Braking distance against brake balance](docs/figures/balance_sweep.png)
+
+## Phase 1 results: ABS on a quarter car
 
 ![Stopping distance relative to the ideal](docs/figures/stopping_distance.png)
-
-## Phase 1 results
 
 Emergency stop from 100 km/h, road car corner (400 kg), driver stamps on the brake at
 t = 0. "vs. ideal" compares against a perfect stop held exactly at the tyre's grip
@@ -59,6 +66,51 @@ What this shows:
 
 More traces: [wet](docs/figures/stop_wet.png), [ice](docs/figures/stop_ice.png).
 
+## Phase 2 results: two axles, aerodynamics and brake heat
+
+Run with `brakelab balance` and `brakelab thermal`.
+
+### Brake balance on an F1-style car
+
+F1 cars have no ABS, so the driver modulates the pedal until the axle closest to
+locking sits just below peak grip. Brake balance decides which axle that is. The sweep
+above brakes an 800 kg car with 4 m² of downforce area from 300 to 80 km/h at every
+front balance from 48% to 70%.
+
+- **The best fixed balance is 58%, giving 95.8 m.** It matches the computed ideal of
+  58.7% at 300 km/h. Peak deceleration is 5.4 g, in line with real F1 braking.
+- **Getting it wrong costs distance quickly.** Each percentage point off costs about
+  1.4 to 1.9 m. At 70% front the car needs 116 m, 20 m more than at the ideal.
+- **Rearward of 58% the rear locks first** (shaded), which in a real car means a spin.
+  That is why balances sit just forward of ideal.
+- **Ideal migration gains almost nothing here: 95.7 m.** With a 42% front aero balance,
+  the extra load transfer at high speed is cancelled by downforce sitting further back.
+  So in this model the ideal balance stays between 58.7% and 59.1% from 60 to 330 km/h
+  (right panel below). Speed-dependent migration matters once rear regeneration varies
+  the rear brake torque, which is exactly what phase 5 adds.
+
+![Axle loads and ideal balance](docs/figures/axle_loads.png)
+
+The left panel shows why brakes must be so strong at high speed. At 300 km/h the tyres carry
+about 3.2 times the car's weight. By 80 km/h most of it has gone.
+
+### Carbon brakes need heat, road brakes fear it
+
+![Race brake temperatures](docs/figures/race_brake_temps.png)
+
+Three laps of seven braking zones, starting with carbon discs at 100 °C. Carbon only
+reaches full friction between about 400 and 900 °C. The first braking zone (320 to
+90 km/h) takes **109.8 m on cold brakes and 101.5 m once they are warm**. After that the
+discs cycle between about 600 and 970 °C. Brake duct sizing (the cooling coefficient)
+decides whether they stay in that window, a real trade-off against aero drag.
+
+![Road brake fade](docs/figures/road_brake_fade.png)
+
+A 1600 kg road car with cast-iron discs making hard ABS stops from 160 to 40 km/h every
+15 s, as on a track day. The first six stops take 95.2 m. Once the front discs pass
+about 550 °C the pads lose friction, the brakes can no longer reach the tyre's limit,
+and **by stop 11 the same stop takes 120.4 m, 26% longer**.
+
 ## How the model works
 
 **Tyre.** The Pacejka Magic Formula gives the friction coefficient as a function of
@@ -89,10 +141,26 @@ reference (optionally with noise):
 | PI slip control | Holds slip at 0.12 with PI feedback, a feed-forward torque and conditional anti-windup. |
 | PI slip control, known surface | Same, but targets the true grip peak. An upper bound for what a friction estimator could achieve. |
 
+**Two-axle model (phase 2).** Each axle is a lumped pair of wheels with its own slip,
+brake actuator and disc temperature. Normal loads come from static weight, quasi-static
+load transfer and downforce:
+
+```
+Fz_front = m g b/L + m a h/L + aero_balance * 0.5 rho ClA v^2
+Fz_rear  = m g a/L - m a h/L + (1 - aero_balance) * 0.5 rho ClA v^2
+```
+
+The ideal balance is the front share of normal load at the grip limit. The disc
+temperature follows `m c dT/dt = q T_brake omega - (h0 + h1 v) A (T - T_ambient)`, and a
+friction-against-temperature table scales the most torque each brake can make.
+
 **Checks** (in `tests/`): a locked wheel matches the sliding-friction formula within 3%,
 no controller beats physics, ABS never locks on dry or wet, the PI controller holds
 its target within 0.01 slip, results change by under 1% when the step size is quartered,
-and the controller survives speed-sensor noise.
+and the controller survives speed-sensor noise. Phase 2 adds checks that axle loads sum
+to the weight plus downforce, downforce scales with speed squared, brake energy
+matches the kinetic energy lost, the race car reaches 4.5 to 6.5 g, the balance sweep
+finds the ideal and flags rear locking, and repeated stops heat up and fade.
 
 ## Quick start
 
@@ -103,6 +171,8 @@ pip install -e ".[dev]"
 
 brakelab compare                         # road car, 100 km/h, writes docs/figures/
 brakelab compare --car race --speed 300  # open-wheel race car corner
+brakelab balance                         # phase 2: brake balance sweep
+brakelab thermal                         # phase 2: race stint and road fade
 pytest                                   # run the checks
 ```
 
@@ -120,7 +190,8 @@ print(f"{result.stopping_distance:.1f} m")
 | Phase | What gets added | Status |
 | --- | --- | --- |
 | 1 | Quarter car, Pacejka tyre, rule-based and PI ABS, surface comparison | Done |
-| 2 | Bicycle then 7-DOF model, load transfer, downforce, front/rear brake balance, disc and pad temperature | Next |
+| 2 | Two-axle model, load transfer, downforce and drag, brake balance and migration, F1-style no-ABS driver, disc temperature with friction fade | Done |
+| 2b | Lateral bicycle model and tyre load sensitivity, for braking while turning and rear stability | Next |
 | 3 | Drivetrain: engine and motor torque maps, 8-speed gearbox, clutch, torsional drive shafts, limited-slip differential | |
 | 4 | Shift strategy and seamless shift: torque interruption vs. none, gear ratio optimisation, downshifts and engine braking in braking zones, correlation against real F1 telemetry (FastF1) | |
 | 5 | Brake-by-wire and energy recovery: blend regeneration, friction and engine braking under a power limit while keeping brake balance stable | |
@@ -128,7 +199,7 @@ print(f"{result.stopping_distance:.1f} m")
 | 7 | Hardware in the loop: controller in C on a microcontroller, talking to the simulation over CAN; unit tests, MISRA-style checks, ISO 26262 safety concept | |
 | 8 | Showcase: live web dashboard, gearbox CAD layout, optional small test rig, technical write-up | |
 
-Side quest that fits phase 2: **an online tyre friction estimator** (recursive least squares
+Side quest that fits phase 2b: **an online tyre friction estimator** (recursive least squares
 or a small neural network on slip and deceleration signals) so the slip controller finds
 the grip peak by itself on any surface.
 
@@ -141,17 +212,24 @@ src/brakelab/
   controllers.py  No ABS, rule-based ABS, PI slip controller
   simulation.py   Fixed-step simulation, metrics, ideal stopping distance
   scenarios.py    Controller x surface comparison and Markdown table
+  two_axle.py     Two-axle car, brake systems, ideal balance, simulation (phase 2)
+  thermal.py      Brake disc temperature and friction fade (phase 2)
+  scenarios2.py   Balance sweep, race stint, repeated road stops (phase 2)
   plotting.py     Figures
-  cli.py          `brakelab compare`
+  cli.py          `brakelab compare | balance | thermal`
 tests/            Physics and controller checks
 docs/figures/     Generated plots
 ```
 
 ## Limitations (for now)
 
-- One wheel, straight line, constant wheel load: no load transfer, downforce or steering yet.
+- Straight line only: no steering, yaw or lateral forces yet (phase 2b).
+- Load transfer is quasi-static, so suspension pitch dynamics are not modelled.
+- Tyre grip does not drop with load (no load sensitivity yet), which is part of why
+  the ideal race-car balance barely changes with speed.
+- Between braking zones the discs only cool. Acceleration and engine heat are not modelled.
 - Vehicle speed is given to the controller rather than estimated from wheel speeds.
-- Tyre parameters are generic textbook values, not fitted to a specific tyre.
+- Tyre, brake and car parameters are representative, not any manufacturer's data.
 
 ## License
 

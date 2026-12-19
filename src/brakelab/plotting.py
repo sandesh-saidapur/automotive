@@ -86,3 +86,105 @@ def plot_distance_bars(rows: list[ComparisonRow], path: Path) -> None:
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# Phase 2
+# ---------------------------------------------------------------------------
+
+
+def plot_balance_sweep(points, migration, ideal: float, path: Path, title: str) -> None:
+    """Braking distance against fixed brake balance, rear-limited region shaded."""
+    b = np.array([p.balance for p in points]) * 100
+    d = np.array([p.distance for p in points])
+    rear = np.array([p.rear_limited > 0.5 for p in points])
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    if rear.any():
+        ax.axvspan(b.min() - 0.5, b[rear].max() + 0.5, color="#d62728", alpha=0.08)
+        ax.text(
+            b.min() + 0.3,
+            d.max(),
+            "rear axle locks first\n(car wants to spin)",
+            va="top",
+            fontsize=9,
+            color="#a11d1d",
+        )
+    ax.plot(b, d, "o-", color="#2a6fdb", lw=2, label="fixed balance")
+    ax.axhline(
+        migration.distance,
+        color="#1b9e77",
+        ls="--",
+        label=f"ideal balance at every speed: {migration.distance:.1f} m",
+    )
+    ax.axvline(ideal * 100, color="gray", lw=0.8)
+    ax.set_xlabel("Brake balance, front share (%)")
+    ax.set_ylabel("Braking distance (m)")
+    ax.set_title(title)
+    ax.grid(alpha=0.3)
+    ax.legend(frameon=False, loc="upper center")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_axle_loads(result, balance_curves: dict, path: Path) -> None:
+    """Axle loads during a race-car stop, and ideal balance against speed."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.2))
+    v = result.v * 3.6
+    ax1.plot(v, result.load_front / 1000, color="#2a6fdb", lw=2, label="front axle")
+    ax1.plot(v, result.load_rear / 1000, color="#e07b39", lw=2, label="rear axle")
+    ax1.invert_xaxis()
+    ax1.set_xlabel("Speed during the stop (km/h)")
+    ax1.set_ylabel("Normal load (kN)")
+    ax1.set_title(f"Race car braking from {v[0]:.0f} km/h: downforce fades as speed drops")
+    ax1.grid(alpha=0.3)
+    ax1.legend(frameon=False)
+    for label, (speeds, values) in balance_curves.items():
+        ax2.plot(speeds, np.array(values) * 100, lw=2, label=label)
+    ax2.set_xlabel("Speed (km/h)")
+    ax2.set_ylabel("Ideal brake balance, front (%)")
+    ax2.set_title("Ideal balance at the grip limit")
+    ax2.grid(alpha=0.3)
+    ax2.legend(frameon=False)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_temperature_run(zones, window: tuple[float, float] | None, path: Path, title: str) -> None:
+    """Disc temperatures across a run of braking zones, plus distance per zone."""
+    fig, (ax1, ax2) = plt.subplots(
+        2, 1, figsize=(10, 6.5), sharex=False, gridspec_kw={"height_ratios": [2, 1]}
+    )
+    for z in zones:
+        t = z.start_time + z.result.t
+        ax1.plot(t, z.result.temp_front, color="#2a6fdb", lw=1.5)
+        ax1.plot(t, z.result.temp_rear, color="#e07b39", lw=1.5)
+    ax1.plot([], [], color="#2a6fdb", label="front discs")
+    ax1.plot([], [], color="#e07b39", label="rear discs")
+    if window:
+        ax1.axhspan(*window, color="#1b9e77", alpha=0.08, label="full-friction window")
+    ax1.set_xlabel("Time (s), braking only")
+    ax1.set_ylabel("Disc temperature (\u00b0C)")
+    ax1.set_title(title)
+    ax1.grid(alpha=0.3)
+    ax1.legend(frameon=False, loc="lower right")
+
+    idx = np.arange(len(zones))
+    ax2.bar(idx, [z.distance for z in zones], color="#9a9a9a")
+    ax2.set_xticks(
+        idx,
+        [
+            f"L{z.lap + 1}.{z.zone + 1}"
+            if len({q.lap for q in zones}) > 1 and any(q.zone for q in zones)
+            else f"{z.lap + 1}"
+            for z in zones
+        ],
+        fontsize=7,
+        rotation=90 if len(zones) > 15 else 0,
+    )
+    ax2.set_ylabel("Braking distance (m)")
+    ax2.grid(axis="y", alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)

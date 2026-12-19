@@ -75,3 +75,7 @@ SURFACES: dict[str, MagicFormulaTyre] = {
     "snow": SNOW,
     "ice": ICE,
 }
+
+# A generic racing slick at working temperature: much more grip than a road tyre and
+# a slightly sharper peak. Representative only; real slick data is confidential.
+RACE_SLICK = MagicFormulaTyre("race slick", b=12.0, c=1.9, d=1.7, e=0.97)
