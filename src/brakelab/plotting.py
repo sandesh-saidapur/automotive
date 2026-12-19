@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import matplotlib
@@ -185,6 +186,80 @@ def plot_temperature_run(zones, window: tuple[float, float] | None, path: Path, 
     )
     ax2.set_ylabel("Braking distance (m)")
     ax2.grid(axis="y", alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# Phase 2b
+# ---------------------------------------------------------------------------
+
+SWERVE_COLORS = ["#9a9a9a", "#1b9e77", "#d62728"]
+
+
+def plot_swerve(results: dict, path: Path, title: str) -> None:
+    """Ground paths with car outlines every 0.4 s, plus body slip angle against time."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.6), gridspec_kw={"width_ratios": [2, 1]})
+    for color, (label, r) in zip(SWERVE_COLORS, results.items(), strict=False):
+        ax1.plot(r.x, r.y, color=color, lw=2, label=label)
+        step = max(1, int(0.4 / (r.t[1] - r.t[0])))
+        for k in range(0, len(r.t), step):
+            dx, dy = 2.2 * math.cos(r.psi[k]), 2.2 * math.sin(r.psi[k])
+            ax1.annotate(
+                "",
+                xy=(r.x[k] + dx, r.y[k] + dy),
+                xytext=(r.x[k] - dx, r.y[k] - dy),
+                arrowprops={"arrowstyle": "-|>", "color": color, "lw": 1.4},
+            )
+        ax2.plot(r.t, r.sideslip_deg, color=color, lw=2)
+    ax1.set_aspect("equal", adjustable="datalim")
+    ax1.set_xlabel("Distance along the road (m)")
+    ax1.set_ylabel("Sideways (m)")
+    ax1.set_title(title)
+    ax1.grid(alpha=0.3)
+    ax1.legend(frameon=False, loc="upper left")
+    ax2.set_xlabel("Time (s)")
+    ax2.set_ylabel("Body slip angle (deg)")
+    ax2.set_title("Body slip angle: large means the car slides")
+    ax2.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_stability_map(smap, path: Path) -> None:
+    """Heat map of peak body slip angle against brake balance and pedal force."""
+    fig, ax = plt.subplots(figsize=(8, 4.8))
+    data = np.minimum(smap.max_sideslip, 20.0)
+    b = smap.balances * 100
+    p = smap.pedal_fractions * 100
+    mesh = ax.pcolormesh(b, p, data, shading="nearest", cmap="RdYlGn_r", vmin=0, vmax=20)
+    cs = ax.contour(b, p, smap.max_sideslip, levels=[15.0], colors="black", linewidths=1.5)
+    ax.clabel(cs, fmt="spin", fontsize=9)
+    fig.colorbar(mesh, ax=ax, label="Peak body slip angle (deg, capped at 20)")
+    ax.set_xlabel("Brake balance, front share (%)")
+    ax.set_ylabel("Pedal, share of full brake torque (%)")
+    ax.set_title(
+        f"Race car braking in a {smap.lateral_g:.1f} g corner at "
+        f"{smap.speed_kmh:.0f} km/h: where it spins"
+    )
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_balance_migration(curves: dict, path: Path) -> None:
+    """Ideal brake balance against speed, with and without tyre load sensitivity."""
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    styles = [("#2a6fdb", "-"), ("#2a6fdb", "--"), ("#e07b39", "-"), ("#e07b39", "--")]
+    for (label, (speeds, values)), (color, style) in zip(curves.items(), styles, strict=False):
+        ax.plot(speeds, np.array(values) * 100, style, color=color, lw=2, label=label)
+    ax.set_xlabel("Speed (km/h)")
+    ax.set_ylabel("Ideal brake balance, front (%)")
+    ax.set_title("Tyre load sensitivity makes the ideal balance move with speed")
+    ax.grid(alpha=0.3)
+    ax.legend(frameon=False, fontsize=9)
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
