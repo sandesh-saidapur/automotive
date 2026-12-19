@@ -467,3 +467,71 @@ def plot_correlation(corr, path: Path, title: str) -> None:
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+def plot_bathurst(laps, corners: dict, path: Path) -> None:
+    """Mount Panorama: track map by speed, elevation profile, and both cars' speeds."""
+    race = laps[0].hilly
+    track = race.track
+    fig = plt.figure(figsize=(13, 7.5))
+    grid = fig.add_gridspec(2, 2, width_ratios=[1, 1.5], height_ratios=[1, 1.2])
+    ax_map = fig.add_subplot(grid[:, 0])
+    sc = ax_map.scatter(track.x, track.y, c=race.v * 3.6, s=5, cmap="viridis")
+    ax_map.plot(track.x[0], track.y[0], "s", color="#d62728", ms=8)
+    for name, s in corners.items():
+        i = int(round(s / track.ds)) % len(track.s)
+        # Push each label outwards from the middle of the track so they don't overlap.
+        dx, dy = track.x[i] - track.x.mean(), track.y[i] - track.y.mean()
+        norm = math.hypot(dx, dy) or 1.0
+        ax_map.annotate(
+            name,
+            (track.x[i], track.y[i]),
+            fontsize=8,
+            xytext=(10 * dx / norm, 10 * dy / norm),
+            textcoords="offset points",
+            ha="left" if dx > 0 else "right",
+            va="bottom" if dy > 0 else "top",
+        )
+    ax_map.set_aspect("equal")
+    ax_map.axis("off")
+    fig.colorbar(sc, ax=ax_map, label="Race car speed (km/h)", shrink=0.6, location="bottom")
+    ax_map.set_title(f"{track.name}, {track.length / 1000:.2f} km")
+
+    ax_z = fig.add_subplot(grid[0, 1])
+    ax_z.fill_between(track.s, 0, track.elevation, color="#b9a37e", alpha=0.6)
+    ax_z.plot(track.s, track.elevation, color="#7a6440", lw=1.2)
+    for name, s in corners.items():
+        z = float(np.interp(s, track.s, track.elevation))
+        ax_z.annotate(
+            name,
+            (s, z),
+            fontsize=7,
+            rotation=60,
+            xytext=(0, 6),
+            textcoords="offset points",
+            ha="left",
+        )
+    ax_z.set_ylabel("Height above Murray's (m)")
+    ax_z.set_ylim(0, track.elevation.max() * 1.6)
+    ax_z.grid(alpha=0.3)
+    ax_z.set_title("Elevation: up the Mountain Straight, across the top, down Conrod")
+
+    ax_v = fig.add_subplot(grid[1, 1], sharex=ax_z)
+    colors = ["#2a6fdb", "#e07b39"]
+    for lap, color in zip(laps, colors, strict=False):
+        m, sec = divmod(lap.hilly.lap_time, 60)
+        ax_v.plot(
+            track.s,
+            lap.hilly.v * 3.6,
+            color=color,
+            lw=1.5,
+            label=f"{lap.label}: {int(m)}:{sec:06.3f}",
+        )
+    ax_v.set_xlabel("Distance from the start line (m)")
+    ax_v.set_ylabel("Speed (km/h)")
+    ax_v.set_ylim(0, max(lap.hilly.v.max() for lap in laps) * 3.6 * 1.2)
+    ax_v.grid(alpha=0.3)
+    ax_v.legend(frameon=False, loc="upper left", fontsize=8, ncol=2)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)

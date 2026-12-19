@@ -239,7 +239,7 @@ A quasi-steady-state lap simulator, the standard motorsport lap-time tool, built
 the earlier phases. Corner speeds come from tyre grip with downforce and load
 sensitivity. Acceleration comes from the phase 3 engine, MGU-K, gearbox and rear-tyre
 traction, and braking from the tyres, all inside a friction ellipse. On a 4.1 km
-generic circuit the race car laps in **60.98 s**. It tops out at 350 km/h, takes the
+generic circuit the race car laps in **60.52 s**. It tops out at 350 km/h, takes the
 hairpin at 78 km/h, and peaks at 5.5 g braking and 3.7 g cornering. It makes 20
 upshifts and 20 downshifts a lap.
 
@@ -251,7 +251,7 @@ Braking from 350 km/h into the hairpin, the car drops from 8th gear to 1st, each
 downshift as soon as the lower gear will not over-rev the engine (12,500 rpm). Every
 downshift adds engine braking at the rear axle. With a 58% front brake balance:
 
-- **Engine braking supplies 14% of the rear axle's braking on average**, and up to 40%
+- **Engine braking supplies 14% of the rear axle's braking on average**, and up to 38%
   near the end of hard braking.
 - **Later downshifts mean more engine braking.** Downshifting at 14,000 rpm raises the
   average to 15% and the peak to 46%.
@@ -261,8 +261,8 @@ downshift adds engine braking at the rear axle. With a 58% front brake balance:
 
 | Downshift rpm | Mean engine share | Peak engine share |
 | ---: | ---: | ---: |
-| 11,000 | 12% | 40% |
-| 12,500 | 14% | 40% |
+| 11,000 | 12% | 32% |
+| 12,500 | 14% | 38% |
 | 14,000 | 15% | 46% |
 
 ### Gearing and shift time
@@ -270,14 +270,18 @@ downshift adds engine braking at the rear axle. With a 58% front brake balance:
 ![Gearing](docs/figures/gearing.png)
 
 - **Gear the top end to the longest straight.** A gearbox that hits the limiter at
-  320 km/h costs 1.1 s a lap. Gearing top for about 365 km/h is best (60.88 s, 0.1 s
+  320 km/h costs over 1 s a lap. Gearing top for about 380 km/h is best (60.35 s, 0.2 s
   quicker than the baseline). The car then tops out just short of the limiter, with the
   engine still near its power peak.
 - **First-gear length and ratio spacing barely matter on this track:** under 0.1 s
   across the grid.
-- **A torque gap of 50 ms per upshift costs 0.11 s a lap**, and the cost grows linearly
-  (0.42 s at 200 ms). Over a 50-lap race that is more than 5 s, which is why F1 uses
+- **A torque gap of 50 ms per upshift costs 0.37 s a lap**, and the cost grows linearly
+  (1.46 s at 200 ms). Over a 50-lap race that is more than 18 s, which is why F1 uses
   seamless shifts.
+
+These numbers were updated in phase 4b, which fixed the lap simulator so the car drops
+to the right gear when a corner slows it (before, the acceleration pass stayed in the
+gear it had at the braking point, which hid most upshifts after slow corners).
 
 ### Correlating against real F1 telemetry
 
@@ -294,6 +298,48 @@ position noise, and check that correlation recovers the lap. They also show the 
 trade-off: more smoothing removes noise but opens up tight corners. Fitting the car
 parameters (grip, downforce, drag) to real data is the next step once real laps are
 in hand.
+
+## Phase 4b results: a lap of Mount Panorama, Bathurst
+
+Run with `brakelab bathurst`.
+
+![Bathurst](docs/figures/bathurst.png)
+
+Mount Panorama is 6.2 km of public road that climbs 174 m up the Mountain Straight and
+through The Cutting, runs across the top past McPhillamy Park and Skyline, then drops
+through The Esses and down Conrod Straight. To simulate it, the lap simulator now
+handles **elevation**:
+
+- **Gradient** adds `-g sin(theta)` to the car's acceleration: uphill slows it, downhill
+  helps, and an uphill braking zone needs less brake.
+- **Vertical curvature** changes the tyre load by `m v^2 kappa_v`. A dip presses the car
+  into the road and adds grip; a crest lightens it and takes grip away. Where a crest
+  would lift a car without much downforce off the ground, its speed is capped.
+
+The track is built from public facts: the 6.213 km length, the 174 m height difference,
+the 1.1 km Mountain Straight, the 1.916 km Conrod Straight, the 1-in-6 steepest grade,
+and the corner sequence and directions. Corner radii are estimates, so treat this as a
+close sketch of the circuit rather than a survey.
+
+| Car | Lap | Same layout, flat | Climb vs flat | Descent vs flat | Top speed |
+|---|---|---|---|---|---|
+| Race car (F1-style, 800 kg, downforce) | 1:41.5 | 1:41.3 | +0.53 s | -0.33 s | 350 km/h |
+| Road car (1600 kg, 190 kW, road tyres) | 2:51.6 | 2:50.8 | +2.82 s | -2.07 s | 240 km/h |
+
+For comparison: Jenson Button's 2011 demo lap in a McLaren MP4-23 F1 car was 1:48.9
+(unofficial and not flat out), the official lap record is 1:59.3 (Audi R8 LMS GT3, 2018),
+the Supercars record is 2:04.8, and the production car record is 2:14.2 (Porsche 911
+GT2 RS, 515 kW).
+
+- **The race car lands in the right class.** It is 7 s quicker than Button's demo lap,
+  which is what you would expect from a modern car with full downforce on a flat-out
+  lap. The road car is 37 s behind the 2:14 of a GT2 RS with nearly three times the power.
+- **The mountain costs time on the way up and pays some back on the way down, but not
+  all of it.** The road car loses 2.8 s climbing and gains 2.1 s descending. Power-limited
+  cars feel the climb most; on the descent they are limited by grip and braking, so gravity
+  can't give it all back.
+- **The race car barely notices the hills (0.2 s net).** With more than twice its weight in
+  downforce at speed, the slope is a small force next to its grip and power.
 
 ## How the model works
 
@@ -399,6 +445,10 @@ checks that the circuit closes, that a ring track runs exactly at the corner lim
 plausible lap figures, no over-revving on downshifts, linear shift-time cost, the
 engine-braking split, the gearbox designer hitting its target speeds, a short top gear
 being slower, curvature recovered from a circle, and a noisy round-trip correlation.
+Phase 4b checks the Bathurst track against its published length, height and steepest
+grade, that the loop closes, that flat tracks give the same result as before, that an
+uphill straight is slower than a downhill one, that crests lower and dips raise the
+corner limit, and that climbing costs time while descending gives some of it back.
 
 ## Quick start
 
@@ -414,6 +464,7 @@ brakelab thermal                         # phase 2: race stint and road fade
 brakelab corner                          # phase 2b: swerve and trail braking
 brakelab drivetrain                      # phase 3: acceleration, shifts, diffs
 brakelab lap                             # phase 4: lap time, gearing, engine braking
+brakelab bathurst                        # phase 4b: Mount Panorama with elevation
 brakelab correlate --event Monza         # phase 4: against real telemetry (needs fastf1)
 pytest                                   # run the checks
 ```
@@ -436,6 +487,7 @@ print(f"{result.stopping_distance:.1f} m")
 | 2b | Combined-slip tyre with load sensitivity, single-track model, brake-and-swerve and trail-braking stability | Done |
 | 3 | Drivetrain: engine and MGU-K torque maps, 8-speed gearbox, clutch, torsional drive shafts, open, limited-slip and locked differentials, upshift point and shift-time studies | Done |
 | 4 | Lap-time simulator, downshifts and engine braking, gear ratio optimisation, shift-time cost per lap, FastF1 correlation tool | Done |
+| 4b | Elevation in the lap sim (gradient, crests and dips), Mount Panorama, Bathurst | Done |
 | 5 | Brake-by-wire and energy recovery: blend regeneration, friction and engine braking under a power limit while keeping brake balance stable | Next |
 | 6 | Gearbox health monitoring: synthetic test-bench data (speed, torque, oil temperature) with injected faults and an ML anomaly detector | |
 | 7 | Hardware in the loop: controller in C on a microcontroller, talking to the simulation over CAN; unit tests, MISRA-style checks, ISO 26262 safety concept | |
@@ -465,8 +517,10 @@ src/brakelab/
   laptime.py      Track model, lap simulator, gearbox designer (phase 4)
   telemetry.py    Curvature from X/Y, FastF1 loader, correlation (phase 4)
   scenarios_lap.py  Lap, engine braking split, shift cost, gearing (phase 4)
+  tracks.py       Real circuits from public facts: Mount Panorama (phase 4b)
+  scenarios_bathurst.py  Bathurst lap, climb and descent split (phase 4b)
   plotting.py     Figures
-  cli.py          `brakelab compare | balance | thermal | corner | drivetrain | lap | correlate`
+  cli.py          `brakelab compare | balance | thermal | corner | drivetrain | lap | bathurst | correlate`
 tests/            Physics and controller checks
 docs/figures/     Generated plots
 ```
@@ -484,6 +538,8 @@ docs/figures/     Generated plots
 - A seamless shift is idealised as an instant ratio change.
 - The lap simulator is quasi-steady-state: no transient yaw or suspension dynamics, a
   fixed racing line, and no energy-store limits on the MGU-K yet (phase 5).
+- Track camber and banking are not modelled yet, and Bathurst has plenty of both
+  (The Dipper and Forrest's Elbow in particular). Real-track corner radii are estimates.
 - Tyre, brake and car parameters are representative, not any manufacturer's data.
 
 ## License
