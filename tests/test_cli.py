@@ -6,3 +6,11 @@ def test_compare_writes_figures(tmp_path, capsys):
     names = {p.name for p in tmp_path.iterdir()}
     assert {"tyre_curves.png", "stopping_distance.png", "stop_dry.png"} <= names
     assert "| dry asphalt |" in capsys.readouterr().out
+
+
+def test_balance_and_thermal_commands(tmp_path):
+    main(["balance", "--out", str(tmp_path)])
+    main(["thermal", "--laps", "1", "--out", str(tmp_path)])
+    names = {p.name for p in tmp_path.iterdir()}
+    assert {"balance_sweep.png", "axle_loads.png", "race_brake_temps.png"} <= names
+    assert "road_brake_fade.png" in names
