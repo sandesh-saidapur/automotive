@@ -1,4 +1,4 @@
-"""Command line entry point: ``brakelab compare | balance | thermal | corner | drivetrain``."""
+"""Command line entry point for every BrakeLab study (run ``brakelab --help``)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,11 @@ from brakelab.plotting import (
     plot_axle_loads,
     plot_balance_migration,
     plot_balance_sweep,
+    plot_braking_zone,
+    plot_correlation,
     plot_distance_bars,
+    plot_gearing,
+    plot_lap_overview,
     plot_shift_shock,
     plot_shift_sweeps,
     plot_split_grip,
@@ -31,6 +35,14 @@ from brakelab.scenarios_drivetrain import (
     shift_time_sweep,
     split_grip_launch,
     upshift_rpm_sweep,
+)
+from brakelab.scenarios_lap import (
+    base_lap,
+    braking_zone_window,
+    downshift_sweep,
+    gearing_study,
+    rear_braking_split,
+    shift_time_lap_cost,
 )
 from brakelab.simulation import kmh
 from brakelab.two_axle import (
@@ -71,6 +83,16 @@ def main(argv: list[str] | None = None) -> None:
 
     dr = sub.add_parser("drivetrain", help="Acceleration, shifts and differentials.")
     dr.add_argument("--out", type=Path, default=Path("docs/figures"))
+
+    lp = sub.add_parser("lap", help="Lap simulation, gearing, shift time, engine braking.")
+    lp.add_argument("--out", type=Path, default=Path("docs/figures"))
+
+    cr = sub.add_parser("correlate", help="Compare the lap sim with a real F1 lap (FastF1).")
+    cr.add_argument("--year", type=int, default=2024)
+    cr.add_argument("--event", default="Monza")
+    cr.add_argument("--session", default="Q")
+    cr.add_argument("--driver", default=None, help="Three-letter code, e.g. LEC.")
+    cr.add_argument("--out", type=Path, default=Path("docs/figures"))
     args = parser.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -94,6 +116,10 @@ def main(argv: list[str] | None = None) -> None:
         _corner(args.out)
     elif args.cmd == "drivetrain":
         _drivetrain(args.out)
+    elif args.cmd == "lap":
+        _lap(args.out)
+    elif args.cmd == "correlate":
+        _correlate(args)
     print(f"\nFigures written to {args.out}/")
 
 
@@ -265,3 +291,53 @@ def _drivetrain(out: Path) -> None:
     for name, r in split.items():
         print(f"| {name} | {r.t[-1]:.1f} | {r.mean_yaw_moment():.0f} |")
     plot_split_grip(split, out / "split_grip_launch.png")
+
+
+def _lap(out: Path) -> None:
+    res = base_lap()
+    print(
+        f"{res.track.name}: {res.track.length:.0f} m, lap {res.lap_time:.2f} s, "
+        f"top {res.top_speed_kmh:.0f} km/h, slowest {res.v.min() * 3.6:.0f} km/h, "
+        f"{res.upshifts} upshifts, {res.downshifts} downshifts"
+    )
+    print(f"Peak lateral {res.ay.max() / 9.81:.2f} g, peak braking {-res.ax.min() / 9.81:.2f} g")
+    plot_lap_overview(res, out / "lap_overview.png")
+
+    split = rear_braking_split(res)
+    print(
+        f"Engine braking covers {split.mean_engine_share:.0%} of rear braking on average "
+        f"and up to {split.peak_engine_share:.0%} while still braking hard."
+    )
+    plot_braking_zone(res, split, braking_zone_window(res), out / "braking_zone.png")
+    print("\n| Downshift rpm | Mean engine share | Peak engine share |\n| ---: | ---: | ---: |")
+    for rpm, mean, peak in downshift_sweep():
+        print(f"| {rpm:,.0f} | {mean:.0%} | {peak:.0%} |")
+
+    costs = shift_time_lap_cost()
+    print("\n| Torque gap per upshift (ms) | Lap time lost (s) |\n| ---: | ---: |")
+    for st, c in costs:
+        print(f"| {st * 1000:.0f} | {c:.3f} |")
+    best, points = gearing_study()
+    worst = max(points, key=lambda p: p.lap_time)
+    print(
+        f"\nBest gearing: first gear to {best.v_first_kmh:.0f} km/h, top gear to "
+        f"{best.v_top_kmh:.0f} km/h, progression {best.progression:+.1f}: {best.lap_time:.3f} s. "
+        f"Worst in the grid: {worst.lap_time:.3f} s."
+    )
+    plot_gearing(points, costs, out / "gearing.png")
+
+
+def _correlate(args) -> None:
+    from brakelab.laptime import RACE_LAP_CAR
+    from brakelab.telemetry import correlate_lap, load_fastf1_lap
+
+    measured = load_fastf1_lap(args.year, args.event, args.session, args.driver)
+    sim, corr = correlate_lap(RACE_LAP_CAR, measured)
+    print(f"{measured.label}: measured {measured.lap_time:.3f} s, model {sim.lap_time:.3f} s")
+    print(
+        f"Speed RMSE {corr.rmse_kmh:.1f} km/h, mean error {corr.mean_error_kmh:+.1f} km/h, "
+        f"top speed error {corr.top_speed_error_kmh:+.1f} km/h, "
+        f"slowest corner error {corr.min_speed_error_kmh:+.1f} km/h"
+    )
+    name = f"correlation_{args.year}_{args.event.lower().replace(' ', '_')}.png"
+    plot_correlation(corr, args.out / name, f"BrakeLab against {measured.label}")

@@ -8,7 +8,7 @@ brakes, electric regeneration, the gearbox, clutch, drive shafts and differentia
 question it builds towards is the one race and road engineers face in every braking
 zone: how do you recover the most energy and downshift fast while keeping the car stable?
 
-This repository is at **phase 3**:
+This repository is at **phase 4**:
 
 - **Phase 1:** a quarter-car emergency-stop model with a Pacejka tyre and three ABS
   strategies, compared on four road surfaces.
@@ -20,6 +20,9 @@ This repository is at **phase 3**:
 - **Phase 3:** the drivetrain. Engine and MGU-K torque maps, an 8-speed gearbox,
   torsional drive shafts, open, limited-slip and locked differentials, and gear shifts
   with and without torque interruption.
+- **Phase 4:** a lap-time simulator. Gear selection with downshifts and engine braking,
+  gear ratio optimisation, the lap-time cost of shift time, and a tool that correlates
+  the model against real F1 telemetry through FastF1.
 
 ![Braking distance against brake balance](docs/figures/balance_sweep.png)
 
@@ -224,6 +227,74 @@ car barely moves. A locked diff uses all of the dry wheel's grip, but the unequa
 push the car sideways. The limited-slip diff trades between the two, which is why race
 and performance cars tune its preload and ramps so carefully.
 
+## Phase 4 results: lap time, gearing and downshifts
+
+Run with `brakelab lap`. For real telemetry, `brakelab correlate` (see below).
+
+### A lap of a generic circuit
+
+![Lap overview](docs/figures/lap_overview.png)
+
+A quasi-steady-state lap simulator, the standard motorsport lap-time tool, built on
+the earlier phases. Corner speeds come from tyre grip with downforce and load
+sensitivity. Acceleration comes from the phase 3 engine, MGU-K, gearbox and rear-tyre
+traction, and braking from the tyres, all inside a friction ellipse. On a 4.1 km
+generic circuit the race car laps in **60.98 s**. It tops out at 350 km/h, takes the
+hairpin at 78 km/h, and peaks at 5.5 g braking and 3.7 g cornering. It makes 20
+upshifts and 20 downshifts a lap.
+
+### Downshifts and engine braking
+
+![Braking zone](docs/figures/braking_zone.png)
+
+Braking from 350 km/h into the hairpin, the car drops from 8th gear to 1st, each
+downshift as soon as the lower gear will not over-rev the engine (12,500 rpm). Every
+downshift adds engine braking at the rear axle. With a 58% front brake balance:
+
+- **Engine braking supplies 14% of the rear axle's braking on average**, and up to 40%
+  near the end of hard braking.
+- **Later downshifts mean more engine braking.** Downshifting at 14,000 rpm raises the
+  average to 15% and the peak to 46%.
+- That torque arrives at the rear for free, so a **rear brake-by-wire system has to take
+  exactly that much off the rear friction brakes** to keep the balance where the driver
+  set it. Phase 5 adds MGU-K regeneration to the same axle.
+
+| Downshift rpm | Mean engine share | Peak engine share |
+| ---: | ---: | ---: |
+| 11,000 | 12% | 40% |
+| 12,500 | 14% | 40% |
+| 14,000 | 15% | 46% |
+
+### Gearing and shift time
+
+![Gearing](docs/figures/gearing.png)
+
+- **Gear the top end to the longest straight.** A gearbox that hits the limiter at
+  320 km/h costs 1.1 s a lap. Gearing top for about 365 km/h is best (60.88 s, 0.1 s
+  quicker than the baseline). The car then tops out just short of the limiter, with the
+  engine still near its power peak.
+- **First-gear length and ratio spacing barely matter on this track:** under 0.1 s
+  across the grid.
+- **A torque gap of 50 ms per upshift costs 0.11 s a lap**, and the cost grows linearly
+  (0.42 s at 200 ms). Over a 50-lap race that is more than 5 s, which is why F1 uses
+  seamless shifts.
+
+### Correlating against real F1 telemetry
+
+`brakelab correlate --year 2024 --event Monza --driver LEC` downloads a qualifying lap
+with [FastF1](https://github.com/theOehrly/Fast-F1) and builds the track from the
+car's measured X/Y positions. It then runs the lap simulation on that track and plots
+simulated against measured speed, reporting speed RMSE and top-speed and corner-speed
+errors. Install the extra first with `pip install -e ".[telemetry]"`; it needs internet
+access to the F1 live-timing service.
+
+Curvature is computed with a Savitzky-Golay filter (a local cubic fit), because a second
+derivative of noisy positions is mostly noise. The offline tests simulate a lap, add
+position noise, and check that correlation recovers the lap. They also show the main
+trade-off: more smoothing removes noise but opens up tight corners. Fitting the car
+parameters (grip, downforce, drag) to real data is the next step once real laps are
+in hand.
+
 ## How the model works
 
 **Tyre.** The Pacejka Magic Formula gives the friction coefficient as a function of
@@ -304,6 +375,12 @@ J_w d(omega_wheel)/dt = T_wheel - Fx R
 A conventional shift opens the clutch for the shift time, then re-synchronises the
 engine to the new gear. A seamless shift switches ratio with no gap.
 
+**Lap simulation (phase 4).** For each 2 m step: the corner speed limit
+`v^2 |kappa| = ay_max(v)` with downforce, load sensitivity and the grip spent fighting
+drag; a forward pass at full drive within the friction ellipse (with any shift gap);
+a backward pass at full braking; the lower of the two is the speed trace. Gears follow
+the upshift and downshift engine speeds along that trace.
+
 **Checks** (in `tests/`): a locked wheel matches the sliding-friction formula within 3%,
 no controller beats physics, ABS never locks on dry or wet, the PI controller holds
 its target within 0.01 slip, results change by under 1% when the step size is quartered,
@@ -317,7 +394,11 @@ braking stays straight; that steady cornering satisfies a = u r and understeers;
 that the swerve and trail-braking results hold. Phase 3 adds checks on engine and
 MGU-K power, gearing top speed, slip signs and diff locking torque, plausible road and
 F1 acceleration, near-zero shaft torque while the clutch is open, the cost of slow shifts,
-the best upshift point, and the split-grip ranking of the three diffs.
+the best upshift point, and the split-grip ranking of the three diffs. Phase 4 adds
+checks that the circuit closes, that a ring track runs exactly at the corner limit,
+plausible lap figures, no over-revving on downshifts, linear shift-time cost, the
+engine-braking split, the gearbox designer hitting its target speeds, a short top gear
+being slower, curvature recovered from a circle, and a noisy round-trip correlation.
 
 ## Quick start
 
@@ -332,6 +413,8 @@ brakelab balance                         # phase 2: brake balance sweep
 brakelab thermal                         # phase 2: race stint and road fade
 brakelab corner                          # phase 2b: swerve and trail braking
 brakelab drivetrain                      # phase 3: acceleration, shifts, diffs
+brakelab lap                             # phase 4: lap time, gearing, engine braking
+brakelab correlate --event Monza         # phase 4: against real telemetry (needs fastf1)
 pytest                                   # run the checks
 ```
 
@@ -352,8 +435,8 @@ print(f"{result.stopping_distance:.1f} m")
 | 2 | Two-axle model, load transfer, downforce and drag, brake balance and migration, F1-style no-ABS driver, disc temperature with friction fade | Done |
 | 2b | Combined-slip tyre with load sensitivity, single-track model, brake-and-swerve and trail-braking stability | Done |
 | 3 | Drivetrain: engine and MGU-K torque maps, 8-speed gearbox, clutch, torsional drive shafts, open, limited-slip and locked differentials, upshift point and shift-time studies | Done |
-| 4 | Gear ratio optimisation, downshifts and engine braking in braking zones, a proper seamless-shift model, correlation against real F1 telemetry (FastF1) | Next |
-| 5 | Brake-by-wire and energy recovery: blend regeneration, friction and engine braking under a power limit while keeping brake balance stable | |
+| 4 | Lap-time simulator, downshifts and engine braking, gear ratio optimisation, shift-time cost per lap, FastF1 correlation tool | Done |
+| 5 | Brake-by-wire and energy recovery: blend regeneration, friction and engine braking under a power limit while keeping brake balance stable | Next |
 | 6 | Gearbox health monitoring: synthetic test-bench data (speed, torque, oil temperature) with injected faults and an ML anomaly detector | |
 | 7 | Hardware in the loop: controller in C on a microcontroller, talking to the simulation over CAN; unit tests, MISRA-style checks, ISO 26262 safety concept | |
 | 8 | Showcase: live web dashboard, gearbox CAD layout, optional small test rig, technical write-up | |
@@ -379,8 +462,11 @@ src/brakelab/
   powertrain.py   Engine, motor, gearbox, drive shaft, differential (phase 3)
   drivetrain.py   Acceleration simulation with shifts and split grip (phase 3)
   scenarios_drivetrain.py  Acceleration, shift point, shift time, diffs (phase 3)
+  laptime.py      Track model, lap simulator, gearbox designer (phase 4)
+  telemetry.py    Curvature from X/Y, FastF1 loader, correlation (phase 4)
+  scenarios_lap.py  Lap, engine braking split, shift cost, gearing (phase 4)
   plotting.py     Figures
-  cli.py          `brakelab compare | balance | thermal | corner | drivetrain`
+  cli.py          `brakelab compare | balance | thermal | corner | drivetrain | lap | correlate`
 tests/            Physics and controller checks
 docs/figures/     Generated plots
 ```
@@ -396,6 +482,8 @@ docs/figures/     Generated plots
 - The drivetrain runs in a straight line on its own model. Coupling it to the cornering
   model, and modelling the clutch slip and gear synchronisers in detail, come later.
 - A seamless shift is idealised as an instant ratio change.
+- The lap simulator is quasi-steady-state: no transient yaw or suspension dynamics, a
+  fixed racing line, and no energy-store limits on the MGU-K yet (phase 5).
 - Tyre, brake and car parameters are representative, not any manufacturer's data.
 
 ## License

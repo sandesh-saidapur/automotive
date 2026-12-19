@@ -27,3 +27,9 @@ def test_drivetrain_command(tmp_path):
     names = {p.name for p in tmp_path.iterdir()}
     assert {"race_acceleration.png", "shift_shock.png", "shift_strategy.png"} <= names
     assert "split_grip_launch.png" in names
+
+
+def test_lap_command(tmp_path):
+    main(["lap", "--out", str(tmp_path)])
+    names = {p.name for p in tmp_path.iterdir()}
+    assert {"lap_overview.png", "braking_zone.png", "gearing.png"} <= names
