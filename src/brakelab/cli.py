@@ -1,4 +1,4 @@
-"""Command line entry point: ``brakelab compare | balance | thermal``."""
+"""Command line entry point: ``brakelab compare | balance | thermal | corner``."""
 
 from __future__ import annotations
 
@@ -9,17 +9,32 @@ import numpy as np
 
 from brakelab.plotting import (
     plot_axle_loads,
+    plot_balance_migration,
     plot_balance_sweep,
     plot_distance_bars,
+    plot_stability_map,
     plot_stop,
+    plot_swerve,
     plot_temperature_run,
     plot_tyre_curves,
 )
 from brakelab.scenarios import rows_to_markdown, run_comparison
 from brakelab.scenarios2 import balance_sweep, race_stint, repeated_road_stops
+from brakelab.scenarios3 import brake_and_swerve, trail_braking_map
 from brakelab.simulation import kmh
-from brakelab.two_axle import RACE_CAR_2AXLE, ROAD_CAR_2AXLE, ideal_brake_balance
-from brakelab.tyre import DRY_ASPHALT, RACE_SLICK, WET_ASPHALT
+from brakelab.two_axle import (
+    RACE_CAR_2AXLE,
+    ROAD_CAR_2AXLE,
+    ideal_brake_balance,
+    ideal_brake_balance_load_sensitive,
+)
+from brakelab.tyre import (
+    DRY_ASPHALT,
+    RACE_SLICK,
+    RACE_SLICK_COMBINED,
+    ROAD_DRY_COMBINED,
+    WET_ASPHALT,
+)
 from brakelab.vehicle import RACE_CAR, ROAD_CAR
 
 CARS = {"road": ROAD_CAR, "race": RACE_CAR}
@@ -39,6 +54,9 @@ def main(argv: list[str] | None = None) -> None:
     th = sub.add_parser("thermal", help="Brake temperature: race stint and road-car fade.")
     th.add_argument("--laps", type=int, default=3)
     th.add_argument("--out", type=Path, default=Path("docs/figures"))
+
+    co = sub.add_parser("corner", help="Braking while turning: swerve and trail braking.")
+    co.add_argument("--out", type=Path, default=Path("docs/figures"))
     args = parser.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -58,6 +76,8 @@ def main(argv: list[str] | None = None) -> None:
         _balance(args.out)
     elif args.cmd == "thermal":
         _thermal(args.out, args.laps)
+    elif args.cmd == "corner":
+        _corner(args.out)
     print(f"\nFigures written to {args.out}/")
 
 
@@ -128,3 +148,59 @@ def _thermal(out: Path, laps: int) -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def _corner(out: Path) -> None:
+    swerve = brake_and_swerve()
+    print("| Brake system | Sideways at end (m) | Heading change (deg) | Peak body slip (deg) |")
+    print("| --- | ---: | ---: | ---: |")
+    for label, r in swerve.items():
+        print(
+            f"| {label} | {r.y[-1]:.1f} | {r.heading_change_deg:.0f} | {r.max_sideslip_deg:.1f} |"
+        )
+    plot_swerve(
+        swerve,
+        out / "swerve_paths.png",
+        "Road car, wet road, 100 km/h: full brake, then steer at 0.3 s",
+    )
+
+    smap = trail_braking_map()
+    print(f"\nTrail-braking map at {smap.speed_kmh:.0f} km/h, {smap.lateral_g:.2f} g corner.")
+    print("Peak body slip angle (deg); rows: pedal share, columns: front balance")
+    print("| Pedal | " + " | ".join(f"{b:.0%}" for b in smap.balances) + " |")
+    print("| ---: |" + " ---: |" * len(smap.balances))
+    for f, row in zip(smap.pedal_fractions, smap.max_sideslip, strict=True):
+        print(f"| {f:.0%} | " + " | ".join(f"{x:.1f}" for x in row) + " |")
+    plot_stability_map(smap, out / "trail_brake_map.png")
+
+    speeds = np.linspace(60, 330, 50)
+    curves = {
+        "race car, constant tyre friction": (
+            speeds,
+            [ideal_brake_balance(RACE_CAR_2AXLE, RACE_SLICK, kmh(v)) for v in speeds],
+        ),
+        "race car, load-sensitive tyre": (
+            speeds,
+            [
+                ideal_brake_balance_load_sensitive(RACE_CAR_2AXLE, RACE_SLICK_COMBINED, kmh(v))
+                for v in speeds
+            ],
+        ),
+        "road car, constant tyre friction": (
+            speeds,
+            [ideal_brake_balance(ROAD_CAR_2AXLE, DRY_ASPHALT, kmh(v)) for v in speeds],
+        ),
+        "road car, load-sensitive tyre": (
+            speeds,
+            [
+                ideal_brake_balance_load_sensitive(ROAD_CAR_2AXLE, ROAD_DRY_COMBINED, kmh(v))
+                for v in speeds
+            ],
+        ),
+    }
+    plot_balance_migration(curves, out / "balance_migration.png")
+    race = curves["race car, load-sensitive tyre"][1]
+    print(
+        f"\nLoad-sensitive ideal race-car balance: {race[0]:.1%} at 60 km/h, "
+        f"{race[-1]:.1%} at 330 km/h."
+    )

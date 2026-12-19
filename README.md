@@ -8,13 +8,15 @@ brakes, electric regeneration, the gearbox, clutch, drive shafts and differentia
 question it builds towards is the one race and road engineers face in every braking
 zone: how do you recover the most energy and downshift fast while keeping the car stable?
 
-This repository is at **phase 2**:
+This repository is at **phase 2b**:
 
 - **Phase 1:** a quarter-car emergency-stop model with a Pacejka tyre and three ABS
   strategies, compared on four road surfaces.
 - **Phase 2:** a two-axle car with load transfer, downforce and drag, brake balance,
   an F1-style driver braking at the limit without ABS, and brake disc temperatures
   with cold-carbon weakness and road-brake fade.
+- **Phase 2b:** braking while turning. A combined-slip tyre with load sensitivity and
+  a single-track car model that can yaw, slide and spin.
 
 ![Braking distance against brake balance](docs/figures/balance_sweep.png)
 
@@ -111,6 +113,60 @@ A 1600 kg road car with cast-iron discs making hard ABS stops from 160 to 40 km/
 about 550 °C the pads lose friction, the brakes can no longer reach the tyre's limit,
 and **by stop 11 the same stop takes 120.4 m, 26% longer**.
 
+## Phase 2b results: braking while turning
+
+Run with `brakelab corner`.
+
+### ABS is about steering, not only stopping
+
+![Brake and swerve](docs/figures/swerve_paths.png)
+
+A road car on a wet road brakes fully from 100 km/h, then the driver steers at 0.3 s
+to avoid an obstacle.
+
+| Brake system | Sideways at end (m) | Heading change (deg) | Peak body slip (deg) |
+| --- | ---: | ---: | ---: |
+| No ABS (wheels lock) | 0.0 | -4 | 3.9 |
+| ABS, rear held at lower slip | 5.5 | 17 | 0.9 |
+| ABS, same slip front and rear | 14.6 | 123 | 67.9 |
+
+- **Locked wheels go straight on.** A sliding tyre spends all its grip on braking and has
+  none left for turning, so the steering input does nothing.
+- **ABS keeps the car steerable.** Holding slip near the peak leaves lateral grip, and the
+  car moves 5.5 m sideways while staying stable.
+- **The rear must be treated gently.** If the rear axle runs the same slip as the front,
+  forward load transfer leaves it too little lateral grip and the car spins (brake
+  oversteer). Production systems hold the rear at a lower slip, as electronic
+  brake-force distribution does, and that is what keeps the green car stable.
+
+### Trail braking: where an F1-style car spins
+
+![Trail-braking stability map](docs/figures/trail_brake_map.png)
+
+The race car settles into a 1.9 g corner at 200 km/h, then brakes with a fixed pedal
+and balance and no driver correction, as with no ABS. Each cell is the largest body
+slip angle reached. Above 15 degrees the car has spun.
+
+- **Light braking (20% pedal) is safe at any balance.**
+- **Rearward of 58% front, even 30% pedal spins the car.** The rear tyres are already
+  busy cornering, and brake torque tips them over the edge.
+- **Moving the balance forward buys stability.** At 70% front the car survives up to
+  about 90% pedal, at the cost of understeer.
+
+This is the trade-off a rear brake-by-wire system manages every corner. Phase 5 adds
+regeneration through the rear axle, which makes it sharper.
+
+### Tyre load sensitivity moves the ideal balance
+
+![Ideal balance with load sensitivity](docs/figures/balance_migration.png)
+
+Real tyres lose friction coefficient as load rises. With a modest load sensitivity
+(10% less friction per 100% extra load), the race car's ideal balance is no longer flat:
+it moves from **57.4% front at 60 km/h to 49.9% at 330 km/h**. Downforce loads the
+front axle more than the rear in absolute terms, so the front loses more friction. This
+is the effect phase 2 was missing, and why drivers adjust brake migration through a
+braking zone.
+
 ## How the model works
 
 **Tyre.** The Pacejka Magic Formula gives the friction coefficient as a function of
@@ -154,13 +210,40 @@ The ideal balance is the front share of normal load at the grip limit. The disc
 temperature follows `m c dT/dt = q T_brake omega - (h0 + h1 v) A (T - T_ambient)`, and a
 friction-against-temperature table scales the most torque each brake can make.
 
+**Combined slip (phase 2b).** Braking and cornering share one friction budget, using
+normalised slips:
+
+```
+sx = slip / slip_peak,  sy = tan(alpha) / tan(alpha_peak),  s = hypot(sx, sy)
+F  = mu(s * slip_peak) * load_scale(Fz) * Fz,   Fb = F sx / s,   Fy = F sy / s
+```
+
+`load_scale = 1 - k (Fz / Fz_nominal - 1)` is the load sensitivity.
+
+**Single-track model (phase 2b).** States are longitudinal and lateral speed, yaw rate,
+both axle wheel speeds and the ground position and heading:
+
+```
+m (du/dt - v r) = -Fbf cos(delta) - Fyf sin(delta) - Fbr - drag
+m (dv/dt + u r) = -Fbf sin(delta) + Fyf cos(delta) + Fyr
+Iz dr/dt        =  a (-Fbf sin(delta) + Fyf cos(delta)) - b Fyr
+```
+
+Identical tyres front and rear make a single-track model exactly neutral-steer, so the
+rear tyre's cornering stiffness is scaled up (wider rear tyres) to give realistic
+understeer.
+
 **Checks** (in `tests/`): a locked wheel matches the sliding-friction formula within 3%,
 no controller beats physics, ABS never locks on dry or wet, the PI controller holds
 its target within 0.01 slip, results change by under 1% when the step size is quartered,
 and the controller survives speed-sensor noise. Phase 2 adds checks that axle loads sum
 to the weight plus downforce, downforce scales with speed squared, brake energy
 matches the kinetic energy lost, the race car reaches 4.5 to 6.5 g, the balance sweep
-finds the ideal and flags rear locking, and repeated stops heat up and fade.
+finds the ideal and flags rear locking, and repeated stops heat up and fade. Phase 2b
+adds checks that the combined tyre reduces to the pure curves, peaks at the right slip
+angle, stays inside the friction circle and barely steers when locked; that straight
+braking stays straight; that steady cornering satisfies a = u r and understeers; and
+that the swerve and trail-braking results hold.
 
 ## Quick start
 
@@ -173,6 +256,7 @@ brakelab compare                         # road car, 100 km/h, writes docs/figur
 brakelab compare --car race --speed 300  # open-wheel race car corner
 brakelab balance                         # phase 2: brake balance sweep
 brakelab thermal                         # phase 2: race stint and road fade
+brakelab corner                          # phase 2b: swerve and trail braking
 pytest                                   # run the checks
 ```
 
@@ -191,15 +275,15 @@ print(f"{result.stopping_distance:.1f} m")
 | --- | --- | --- |
 | 1 | Quarter car, Pacejka tyre, rule-based and PI ABS, surface comparison | Done |
 | 2 | Two-axle model, load transfer, downforce and drag, brake balance and migration, F1-style no-ABS driver, disc temperature with friction fade | Done |
-| 2b | Lateral bicycle model and tyre load sensitivity, for braking while turning and rear stability | Next |
-| 3 | Drivetrain: engine and motor torque maps, 8-speed gearbox, clutch, torsional drive shafts, limited-slip differential | |
+| 2b | Combined-slip tyre with load sensitivity, single-track model, brake-and-swerve and trail-braking stability | Done |
+| 3 | Drivetrain: engine and motor torque maps, 8-speed gearbox, clutch, torsional drive shafts, limited-slip differential | Next |
 | 4 | Shift strategy and seamless shift: torque interruption vs. none, gear ratio optimisation, downshifts and engine braking in braking zones, correlation against real F1 telemetry (FastF1) | |
 | 5 | Brake-by-wire and energy recovery: blend regeneration, friction and engine braking under a power limit while keeping brake balance stable | |
 | 6 | Gearbox health monitoring: synthetic test-bench data (speed, torque, oil temperature) with injected faults and an ML anomaly detector | |
 | 7 | Hardware in the loop: controller in C on a microcontroller, talking to the simulation over CAN; unit tests, MISRA-style checks, ISO 26262 safety concept | |
 | 8 | Showcase: live web dashboard, gearbox CAD layout, optional small test rig, technical write-up | |
 
-Side quest that fits phase 2b: **an online tyre friction estimator** (recursive least squares
+Side quest that fits any time now: **an online tyre friction estimator** (recursive least squares
 or a small neural network on slip and deceleration signals) so the slip controller finds
 the grip peak by itself on any surface.
 
@@ -207,7 +291,7 @@ the grip peak by itself on any surface.
 
 ```
 src/brakelab/
-  tyre.py         Pacejka Magic Formula and surface presets
+  tyre.py         Pacejka Magic Formula, combined slip, surface presets
   vehicle.py      Quarter-car parameters (road car and race car)
   controllers.py  No ABS, rule-based ABS, PI slip controller
   simulation.py   Fixed-step simulation, metrics, ideal stopping distance
@@ -215,18 +299,20 @@ src/brakelab/
   two_axle.py     Two-axle car, brake systems, ideal balance, simulation (phase 2)
   thermal.py      Brake disc temperature and friction fade (phase 2)
   scenarios2.py   Balance sweep, race stint, repeated road stops (phase 2)
+  planar.py       Single-track model: yaw, sideslip, path (phase 2b)
+  scenarios3.py   Brake and swerve, trail-braking stability map (phase 2b)
   plotting.py     Figures
-  cli.py          `brakelab compare | balance | thermal`
+  cli.py          `brakelab compare | balance | thermal | corner`
 tests/            Physics and controller checks
 docs/figures/     Generated plots
 ```
 
 ## Limitations (for now)
 
-- Straight line only: no steering, yaw or lateral forces yet (phase 2b).
+- One lumped tyre per axle: no lateral load transfer, roll or individual wheels yet
+  (a 7-DOF model is the natural next step for the vehicle side).
+- The straight-line models (phases 1 and 2) still use load-insensitive tyres.
 - Load transfer is quasi-static, so suspension pitch dynamics are not modelled.
-- Tyre grip does not drop with load (no load sensitivity yet), which is part of why
-  the ideal race-car balance barely changes with speed.
 - Between braking zones the discs only cool. Acceleration and engine heat are not modelled.
 - Vehicle speed is given to the controller rather than estimated from wheel speeds.
 - Tyre, brake and car parameters are representative, not any manufacturer's data.

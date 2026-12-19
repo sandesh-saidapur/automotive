@@ -159,6 +159,25 @@ def ideal_brake_balance(car: TwoAxleCar, tyre: MagicFormulaTyre, v: float) -> fl
     return front / (front + rear)
 
 
+def ideal_brake_balance_load_sensitive(car: TwoAxleCar, tyre, v: float) -> float:
+    """Ideal front brake share when tyre friction drops with load (phase 2b).
+
+    ``tyre`` is a ``CombinedSlipTyre``. With load sensitivity the more heavily loaded
+    axle has a lower friction coefficient, so the ideal balance is the front share of
+    braking *force* rather than of load. Solved by fixed-point iteration on the
+    deceleration.
+    """
+    _, mu = tyre.longitudinal.peak()
+    fz0_f, fz0_r = car.axle_loads(0.0, 0.0)
+    decel = mu * GRAVITY
+    for _ in range(50):
+        f, r = car.axle_loads(v, decel)
+        bf = mu * tyre.load_scale(f, fz0_f) * f
+        br = mu * tyre.load_scale(r, fz0_r) * r
+        decel = (bf + br + car.drag(v)) / car.mass
+    return bf / (bf + br)
+
+
 # ---------------------------------------------------------------------------
 # Brake systems (what decides front and rear torque)
 # ---------------------------------------------------------------------------

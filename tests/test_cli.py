@@ -14,3 +14,9 @@ def test_balance_and_thermal_commands(tmp_path):
     names = {p.name for p in tmp_path.iterdir()}
     assert {"balance_sweep.png", "axle_loads.png", "race_brake_temps.png"} <= names
     assert "road_brake_fade.png" in names
+
+
+def test_corner_command(tmp_path):
+    main(["corner", "--out", str(tmp_path)])
+    names = {p.name for p in tmp_path.iterdir()}
+    assert {"swerve_paths.png", "trail_brake_map.png", "balance_migration.png"} <= names
