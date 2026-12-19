@@ -363,3 +363,107 @@ def plot_split_grip(results: dict, path: Path) -> None:
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# Phase 4
+# ---------------------------------------------------------------------------
+
+
+def plot_lap_overview(res, path: Path) -> None:
+    """Track map coloured by speed, and speed and gear against distance."""
+    fig = plt.figure(figsize=(12, 4.8))
+    ax1 = fig.add_subplot(1, 2, 1)
+    sc = ax1.scatter(res.track.x, res.track.y, c=res.v * 3.6, s=4, cmap="viridis")
+    ax1.plot(res.track.x[0], res.track.y[0], "s", color="#d62728", ms=8)
+    ax1.set_aspect("equal")
+    ax1.axis("off")
+    fig.colorbar(sc, ax=ax1, label="Speed (km/h)", shrink=0.8)
+    ax1.set_title(f"{res.track.name}: {res.lap_time:.2f} s, top speed {res.top_speed_kmh:.0f} km/h")
+    ax2 = fig.add_subplot(1, 2, 2)
+    ax2.plot(res.track.s, res.v * 3.6, color="#2a6fdb", lw=1.6)
+    ax2.set_xlabel("Distance (m)")
+    ax2.set_ylabel("Speed (km/h)")
+    ax2.grid(alpha=0.3)
+    axg = ax2.twinx()
+    axg.step(res.track.s, res.gear, color="#9a9a9a", lw=1, where="post")
+    axg.set_ylabel("Gear", color="#6b6b6b")
+    axg.set_ylim(0, 9)
+    ax2.set_title("Speed and gear around the lap")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_braking_zone(res, split, window, path: Path) -> None:
+    """Hairpin braking zone: speed, gear, rpm and where the rear braking comes from."""
+    s = res.track.s[window]
+    fig, axes = plt.subplots(3, 1, figsize=(9, 8), sharex=True)
+    axes[0].plot(s, res.v[window] * 3.6, color="#2a6fdb", lw=2)
+    axes[0].set_ylabel("Speed (km/h)")
+    axg = axes[0].twinx()
+    axg.step(s, res.gear[window], color="#9a9a9a", where="post")
+    axg.set_ylabel("Gear", color="#6b6b6b")
+    axes[1].plot(s, res.rpm[window], color="#e07b39", lw=1.6)
+    axes[1].set_ylabel("Engine speed (rpm)")
+    eng = split.engine[window] / 1000
+    rear = split.rear_force[window] / 1000
+    axes[2].fill_between(s, 0, eng, color="#e07b39", alpha=0.7, label="engine braking")
+    axes[2].fill_between(
+        s, eng, rear, color="#2a6fdb", alpha=0.5, label="rear friction brake must add"
+    )
+    axes[2].set_ylabel("Rear braking force (kN)")
+    axes[2].set_xlabel("Distance (m)")
+    axes[2].legend(frameon=False, loc="upper left")
+    for ax in axes:
+        ax.grid(alpha=0.3)
+    axes[0].set_title("Braking into the hairpin: downshifts and engine braking")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_gearing(points, shift_costs, path: Path) -> None:
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.2))
+    tops = sorted({p.v_top_kmh for p in points})
+    for v1 in sorted({p.v_first_kmh for p in points}):
+        best = [
+            min(p.lap_time for p in points if p.v_first_kmh == v1 and p.v_top_kmh == vt)
+            for vt in tops
+        ]
+        ax1.plot(tops, best, "o-", lw=1.6, label=f"first gear to {v1:.0f} km/h")
+    ax1.set_xlabel("Speed on the limiter in top gear (km/h)")
+    ax1.set_ylabel("Lap time (s)")
+    ax1.set_title("Gear the top end to the longest straight")
+    ax1.grid(alpha=0.3)
+    ax1.legend(frameon=False, fontsize=8)
+    ax2.bar(
+        [f"{st * 1000:.0f}" for st, _ in shift_costs], [c for _, c in shift_costs], color="#2a6fdb"
+    )
+    ax2.set_xlabel("Torque gap per upshift (ms)")
+    ax2.set_ylabel("Lap time lost (s)")
+    ax2.set_title("Shift time cost per lap")
+    ax2.grid(axis="y", alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_correlation(corr, path: Path, title: str) -> None:
+    fig, (ax1, ax2) = plt.subplots(
+        2, 1, figsize=(10, 6), sharex=True, gridspec_kw={"height_ratios": [2, 1]}
+    )
+    ax1.plot(corr.s, corr.v_meas * 3.6, color="#9a9a9a", lw=1.6, label="measured")
+    ax1.plot(corr.s, corr.v_sim * 3.6, color="#2a6fdb", lw=1.6, label="BrakeLab")
+    ax1.set_ylabel("Speed (km/h)")
+    ax1.legend(frameon=False)
+    ax1.grid(alpha=0.3)
+    ax1.set_title(title)
+    ax2.plot(corr.s, (corr.v_sim - corr.v_meas) * 3.6, color="#d62728", lw=1)
+    ax2.axhline(0, color="black", lw=0.8)
+    ax2.set_ylabel("Model minus measured (km/h)")
+    ax2.set_xlabel("Distance (m)")
+    ax2.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
