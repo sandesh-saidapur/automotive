@@ -8,7 +8,7 @@ brakes, electric regeneration, the gearbox, clutch, drive shafts and differentia
 question it builds towards is the one race and road engineers face in every braking
 zone: how do you recover the most energy and downshift fast while keeping the car stable?
 
-This repository is at **phase 2b**:
+This repository is at **phase 3**:
 
 - **Phase 1:** a quarter-car emergency-stop model with a Pacejka tyre and three ABS
   strategies, compared on four road surfaces.
@@ -17,6 +17,9 @@ This repository is at **phase 2b**:
   with cold-carbon weakness and road-brake fade.
 - **Phase 2b:** braking while turning. A combined-slip tyre with load sensitivity and
   a single-track car model that can yaw, slide and spin.
+- **Phase 3:** the drivetrain. Engine and MGU-K torque maps, an 8-speed gearbox,
+  torsional drive shafts, open, limited-slip and locked differentials, and gear shifts
+  with and without torque interruption.
 
 ![Braking distance against brake balance](docs/figures/balance_sweep.png)
 
@@ -167,6 +170,60 @@ front axle more than the rear in absolute terms, so the front loses more frictio
 is the effect phase 2 was missing, and why drivers adjust brake migration through a
 braking zone.
 
+## Phase 3 results: the drivetrain
+
+Run with `brakelab drivetrain`.
+
+### A full-throttle run
+
+![Race car acceleration](docs/figures/race_acceleration.png)
+
+The race car pairs a 1.6 V6 turbo (about 400 kW, 15,000 rpm limit) with a 350 kW
+MGU-K, in the spirit of the 2026 F1 rules, through an 8-speed seamless gearbox. A
+driver model eases the throttle when the rear tyres spin past 12% slip. Results from a
+rolling start: **0-100 km/h in 2.21 s, 100-200 km/h in 1.98 s, 100-300 km/h in 5.49 s**,
+close to real F1 figures. The shaft torque trace shows the first-gear wheelspin fight and
+a small kick at every shift.
+
+### When to change up
+
+![Shift strategy](docs/figures/shift_strategy.png)
+
+- **Best upshift point: 13,500 rpm, not the limiter.** Holding gears to 14,700 rpm costs
+  0.08 s from 100 to 300 km/h. Combustion torque falls away at the top of the rev range
+  while the MGU-K gives constant power, so changing up earlier keeps the engine nearer
+  its peak.
+- **Every millisecond of torque gap is expensive.** A 50 ms interruption per shift costs
+  0.36 s from 100 to 300 km/h on the race car and 0.39 s from 0 to 200 km/h on the road
+  car. That is the whole case for the seamless gearboxes F1 teams build.
+
+### Shift shock
+
+![Shift shock](docs/figures/shift_shock.png)
+
+With a conventional 250 ms shift the road car's drive shafts unwind as the clutch opens,
+swinging to about -500 N·m. When the clutch closes in the next gear they overshoot to
+2,431 N·m and ring before settling. A seamless shift changes ratio under load, so shaft
+torque only steps down to the new gear's level. The seamless road car also reaches
+100 km/h in 5.57 s instead of 6.14 s.
+
+### Differentials on a split-grip launch
+
+![Split-grip launch](docs/figures/split_grip_launch.png)
+
+The road car launches with its left rear wheel on ice and the right rear on dry asphalt.
+
+| Differential | Time 3-60 km/h (s) | Mean yaw moment (kN·m) |
+| --- | ---: | ---: |
+| Open | 36.2 | 0.0 |
+| Limited-slip (3:1 torque bias) | 11.3 | 1.06 |
+| Locked | 5.7 | 2.59 |
+
+An open diff sends equal torque to both wheels, so the ice wheel limits the total and the
+car barely moves. A locked diff uses all of the dry wheel's grip, but the unequal forces
+push the car sideways. The limited-slip diff trades between the two, which is why race
+and performance cars tune its preload and ramps so carefully.
+
 ## How the model works
 
 **Tyre.** The Pacejka Magic Formula gives the friction coefficient as a function of
@@ -233,6 +290,20 @@ Identical tyres front and rear make a single-track model exactly neutral-steer, 
 rear tyre's cornering stiffness is scaled up (wider rear tyres) to give realistic
 understeer.
 
+**Drivetrain (phase 3).** Engine and gearbox are locked together while the clutch is
+closed. The drive shafts are a torsional spring and damper, and the diff splits torque
+and moves some from the faster wheel to the slower one:
+
+```
+(J_g + J_e i^2) d(omega_g)/dt = eta i (T_engine + T_motor) - T_shaft
+T_shaft = k twist + c (omega_g - omega_diff)
+T_left, T_right = T_shaft / 2 -/+ clamp(k_lock (omega_l - omega_r), +-(preload + bias |T_shaft|))
+J_w d(omega_wheel)/dt = T_wheel - Fx R
+```
+
+A conventional shift opens the clutch for the shift time, then re-synchronises the
+engine to the new gear. A seamless shift switches ratio with no gap.
+
 **Checks** (in `tests/`): a locked wheel matches the sliding-friction formula within 3%,
 no controller beats physics, ABS never locks on dry or wet, the PI controller holds
 its target within 0.01 slip, results change by under 1% when the step size is quartered,
@@ -243,7 +314,10 @@ finds the ideal and flags rear locking, and repeated stops heat up and fade. Pha
 adds checks that the combined tyre reduces to the pure curves, peaks at the right slip
 angle, stays inside the friction circle and barely steers when locked; that straight
 braking stays straight; that steady cornering satisfies a = u r and understeers; and
-that the swerve and trail-braking results hold.
+that the swerve and trail-braking results hold. Phase 3 adds checks on engine and
+MGU-K power, gearing top speed, slip signs and diff locking torque, plausible road and
+F1 acceleration, near-zero shaft torque while the clutch is open, the cost of slow shifts,
+the best upshift point, and the split-grip ranking of the three diffs.
 
 ## Quick start
 
@@ -257,6 +331,7 @@ brakelab compare --car race --speed 300  # open-wheel race car corner
 brakelab balance                         # phase 2: brake balance sweep
 brakelab thermal                         # phase 2: race stint and road fade
 brakelab corner                          # phase 2b: swerve and trail braking
+brakelab drivetrain                      # phase 3: acceleration, shifts, diffs
 pytest                                   # run the checks
 ```
 
@@ -276,8 +351,8 @@ print(f"{result.stopping_distance:.1f} m")
 | 1 | Quarter car, Pacejka tyre, rule-based and PI ABS, surface comparison | Done |
 | 2 | Two-axle model, load transfer, downforce and drag, brake balance and migration, F1-style no-ABS driver, disc temperature with friction fade | Done |
 | 2b | Combined-slip tyre with load sensitivity, single-track model, brake-and-swerve and trail-braking stability | Done |
-| 3 | Drivetrain: engine and motor torque maps, 8-speed gearbox, clutch, torsional drive shafts, limited-slip differential | Next |
-| 4 | Shift strategy and seamless shift: torque interruption vs. none, gear ratio optimisation, downshifts and engine braking in braking zones, correlation against real F1 telemetry (FastF1) | |
+| 3 | Drivetrain: engine and MGU-K torque maps, 8-speed gearbox, clutch, torsional drive shafts, open, limited-slip and locked differentials, upshift point and shift-time studies | Done |
+| 4 | Gear ratio optimisation, downshifts and engine braking in braking zones, a proper seamless-shift model, correlation against real F1 telemetry (FastF1) | Next |
 | 5 | Brake-by-wire and energy recovery: blend regeneration, friction and engine braking under a power limit while keeping brake balance stable | |
 | 6 | Gearbox health monitoring: synthetic test-bench data (speed, torque, oil temperature) with injected faults and an ML anomaly detector | |
 | 7 | Hardware in the loop: controller in C on a microcontroller, talking to the simulation over CAN; unit tests, MISRA-style checks, ISO 26262 safety concept | |
@@ -301,8 +376,11 @@ src/brakelab/
   scenarios2.py   Balance sweep, race stint, repeated road stops (phase 2)
   planar.py       Single-track model: yaw, sideslip, path (phase 2b)
   scenarios3.py   Brake and swerve, trail-braking stability map (phase 2b)
+  powertrain.py   Engine, motor, gearbox, drive shaft, differential (phase 3)
+  drivetrain.py   Acceleration simulation with shifts and split grip (phase 3)
+  scenarios_drivetrain.py  Acceleration, shift point, shift time, diffs (phase 3)
   plotting.py     Figures
-  cli.py          `brakelab compare | balance | thermal | corner`
+  cli.py          `brakelab compare | balance | thermal | corner | drivetrain`
 tests/            Physics and controller checks
 docs/figures/     Generated plots
 ```
@@ -315,6 +393,9 @@ docs/figures/     Generated plots
 - Load transfer is quasi-static, so suspension pitch dynamics are not modelled.
 - Between braking zones the discs only cool. Acceleration and engine heat are not modelled.
 - Vehicle speed is given to the controller rather than estimated from wheel speeds.
+- The drivetrain runs in a straight line on its own model. Coupling it to the cornering
+  model, and modelling the clutch slip and gear synchronisers in detail, come later.
+- A seamless shift is idealised as an instant ratio change.
 - Tyre, brake and car parameters are representative, not any manufacturer's data.
 
 ## License

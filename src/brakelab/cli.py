@@ -1,4 +1,4 @@
-"""Command line entry point: ``brakelab compare | balance | thermal | corner``."""
+"""Command line entry point: ``brakelab compare | balance | thermal | corner | drivetrain``."""
 
 from __future__ import annotations
 
@@ -8,10 +8,14 @@ from pathlib import Path
 import numpy as np
 
 from brakelab.plotting import (
+    plot_acceleration,
     plot_axle_loads,
     plot_balance_migration,
     plot_balance_sweep,
     plot_distance_bars,
+    plot_shift_shock,
+    plot_shift_sweeps,
+    plot_split_grip,
     plot_stability_map,
     plot_stop,
     plot_swerve,
@@ -21,6 +25,13 @@ from brakelab.plotting import (
 from brakelab.scenarios import rows_to_markdown, run_comparison
 from brakelab.scenarios2 import balance_sweep, race_stint, repeated_road_stops
 from brakelab.scenarios3 import brake_and_swerve, trail_braking_map
+from brakelab.scenarios_drivetrain import (
+    race_acceleration,
+    shift_shock,
+    shift_time_sweep,
+    split_grip_launch,
+    upshift_rpm_sweep,
+)
 from brakelab.simulation import kmh
 from brakelab.two_axle import (
     RACE_CAR_2AXLE,
@@ -57,6 +68,9 @@ def main(argv: list[str] | None = None) -> None:
 
     co = sub.add_parser("corner", help="Braking while turning: swerve and trail braking.")
     co.add_argument("--out", type=Path, default=Path("docs/figures"))
+
+    dr = sub.add_parser("drivetrain", help="Acceleration, shifts and differentials.")
+    dr.add_argument("--out", type=Path, default=Path("docs/figures"))
     args = parser.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -78,6 +92,8 @@ def main(argv: list[str] | None = None) -> None:
         _thermal(args.out, args.laps)
     elif args.cmd == "corner":
         _corner(args.out)
+    elif args.cmd == "drivetrain":
+        _drivetrain(args.out)
     print(f"\nFigures written to {args.out}/")
 
 
@@ -204,3 +220,48 @@ def _corner(out: Path) -> None:
         f"\nLoad-sensitive ideal race-car balance: {race[0]:.1%} at 60 km/h, "
         f"{race[-1]:.1%} at 330 km/h."
     )
+
+
+def _drivetrain(out: Path) -> None:
+    race = race_acceleration()
+    print(
+        f"Race car: 0-100 km/h {race.time_between(3.0, kmh(100)):.2f} s (rolling start), "
+        f"100-200 km/h {race.time_between(kmh(100), kmh(200)):.2f} s, "
+        f"100-300 km/h {race.time_between(kmh(100), kmh(300)):.2f} s"
+    )
+    plot_acceleration(
+        race, out / "race_acceleration.png", "Race car, full throttle to 310 km/h, seamless shifts"
+    )
+
+    shock = shift_shock()
+    for st, r in shock.items():
+        t0 = r.shift_times[1]
+        win = (r.t > t0) & (r.t < t0 + 1.0)
+        print(
+            f"Road car, shift time {st * 1000:.0f} ms: peak shaft torque after the 2-3 shift "
+            f"{r.shaft_torque[win].max():.0f} N*m, 0-100 km/h "
+            f"{r.time_between(3.0, kmh(100)):.2f} s"
+        )
+    plot_shift_shock(shock, out / "shift_shock.png")
+
+    rpm_pts = upshift_rpm_sweep()
+    print("\n| Upshift rpm | Time 100-300 km/h (s) |\n| ---: | ---: |")
+    for p in rpm_pts:
+        print(f"| {p.value:,.0f} | {p.time:.3f} |")
+    sweeps = shift_time_sweep()
+    print("\n| Shift time (ms) | " + " | ".join(sweeps) + " |")
+    print("| ---: |" + " ---: |" * len(sweeps))
+    for k in range(len(next(iter(sweeps.values())))):
+        st = next(iter(sweeps.values()))[k].value
+        print(
+            f"| {st * 1000:.0f} | "
+            + " | ".join(f"+{v[k].time:.2f} s" for v in sweeps.values())
+            + " |"
+        )
+    plot_shift_sweeps(rpm_pts, sweeps, out / "shift_strategy.png")
+
+    split = split_grip_launch()
+    print("\n| Differential | Time 3-60 km/h (s) | Mean yaw moment (N*m) |\n| --- | ---: | ---: |")
+    for name, r in split.items():
+        print(f"| {name} | {r.t[-1]:.1f} | {r.mean_yaw_moment():.0f} |")
+    plot_split_grip(split, out / "split_grip_launch.png")

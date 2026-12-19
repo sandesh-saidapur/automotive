@@ -20,3 +20,10 @@ def test_corner_command(tmp_path):
     main(["corner", "--out", str(tmp_path)])
     names = {p.name for p in tmp_path.iterdir()}
     assert {"swerve_paths.png", "trail_brake_map.png", "balance_migration.png"} <= names
+
+
+def test_drivetrain_command(tmp_path):
+    main(["drivetrain", "--out", str(tmp_path)])
+    names = {p.name for p in tmp_path.iterdir()}
+    assert {"race_acceleration.png", "shift_shock.png", "shift_strategy.png"} <= names
+    assert "split_grip_launch.png" in names
