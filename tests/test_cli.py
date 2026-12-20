@@ -31,5 +31,7 @@ def test_drivetrain_command(tmp_path):
 
 def test_lap_command(tmp_path):
     main(["lap", "--out", str(tmp_path)])
+    main(["bathurst", "--out", str(tmp_path)])
+    assert (tmp_path / "bathurst.png").exists()
     names = {p.name for p in tmp_path.iterdir()}
     assert {"lap_overview.png", "braking_zone.png", "gearing.png"} <= names

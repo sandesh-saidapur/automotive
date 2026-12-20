@@ -60,7 +60,9 @@ def test_corner_limit_matches_grip_with_downforce():
 def test_circle_track_runs_at_the_corner_limit():
     ring = track_from_segments("ring", [arc(360, 150)], smooth=0, close=False)
     res = simulate_lap(LC, ring)
-    assert np.allclose(res.v, corner_speed_limit(LC, 1 / 150), rtol=1e-6)
+    # The arc is rounded to whole steps with its angle kept, so use its own curvature.
+    assert abs(ring.curvature[0] - 1 / 150) < 1e-5
+    assert np.allclose(res.v, corner_speed_limit(LC, ring.curvature[0]), rtol=1e-6)
 
 
 def test_lap_is_plausible(lap):

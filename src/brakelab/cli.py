@@ -87,6 +87,8 @@ def main(argv: list[str] | None = None) -> None:
     lp = sub.add_parser("lap", help="Lap simulation, gearing, shift time, engine braking.")
     lp.add_argument("--out", type=Path, default=Path("docs/figures"))
 
+    bx = sub.add_parser("bathurst", help="Lap of Mount Panorama with elevation, two cars.")
+    bx.add_argument("--out", type=Path, default=Path("docs/figures"))
     cr = sub.add_parser("correlate", help="Compare the lap sim with a real F1 lap (FastF1).")
     cr.add_argument("--year", type=int, default=2024)
     cr.add_argument("--event", default="Monza")
@@ -118,6 +120,8 @@ def main(argv: list[str] | None = None) -> None:
         _drivetrain(args.out)
     elif args.cmd == "lap":
         _lap(args.out)
+    elif args.cmd == "bathurst":
+        _bathurst(args.out)
     elif args.cmd == "correlate":
         _correlate(args)
     print(f"\nFigures written to {args.out}/")
@@ -291,6 +295,35 @@ def _drivetrain(out: Path) -> None:
     for name, r in split.items():
         print(f"| {name} | {r.t[-1]:.1f} | {r.mean_yaw_moment():.0f} |")
     plot_split_grip(split, out / "split_grip_launch.png")
+
+
+def _bathurst(out: Path) -> None:
+    from brakelab.plotting import plot_bathurst
+    from brakelab.scenarios_bathurst import REFERENCE_LAPS, bathurst_study, fmt_lap
+    from brakelab.tracks import BATHURST_CORNERS
+
+    laps = bathurst_study()
+    track = laps[0].hilly.track
+    print(
+        f"{track.name}: {track.length:.0f} m, "
+        f"{track.elevation.max() - track.elevation.min():.0f} m of elevation, "
+        f"steepest grade {100 * abs(track.grade).max():.0f} %"
+    )
+    print("| car | lap | flat track | climb vs flat | descent vs flat | top speed |")
+    print("|---|---|---|---|---|---|")
+    for lap in laps:
+        print(
+            f"| {lap.label} | {fmt_lap(lap.hilly.lap_time)} | {fmt_lap(lap.flat.lap_time)} | "
+            f"{lap.climb_delta:+.2f} s | {lap.descent_delta:+.2f} s | "
+            f"{lap.hilly.top_speed_kmh:.0f} km/h |"
+        )
+    print("Reference laps:")
+    for name, t in REFERENCE_LAPS.items():
+        print(f"  {fmt_lap(t)}  {name}")
+    print("Speed at each corner (km/h, race car / road car):")
+    for name, s in BATHURST_CORNERS.items():
+        print(f"  {name}: {laps[0].speed_at(s):.0f} / {laps[1].speed_at(s):.0f}")
+    plot_bathurst(laps, BATHURST_CORNERS, out / "bathurst.png")
 
 
 def _lap(out: Path) -> None:
