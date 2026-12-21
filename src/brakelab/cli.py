@@ -87,6 +87,8 @@ def main(argv: list[str] | None = None) -> None:
     lp = sub.add_parser("lap", help="Lap simulation, gearing, shift time, engine braking.")
     lp.add_argument("--out", type=Path, default=Path("docs/figures"))
 
+    bw = sub.add_parser("bbw", help="Brake-by-wire, regen limits, rear disc temperature.")
+    bw.add_argument("--out", type=Path, default=Path("docs/figures"))
     bx = sub.add_parser("bathurst", help="Lap of Mount Panorama with elevation, two cars.")
     bx.add_argument("--out", type=Path, default=Path("docs/figures"))
     cr = sub.add_parser("correlate", help="Compare the lap sim with a real F1 lap (FastF1).")
@@ -122,6 +124,8 @@ def main(argv: list[str] | None = None) -> None:
         _lap(args.out)
     elif args.cmd == "bathurst":
         _bathurst(args.out)
+    elif args.cmd == "bbw":
+        _bbw(args.out)
     elif args.cmd == "correlate":
         _correlate(args)
     print(f"\nFigures written to {args.out}/")
@@ -295,6 +299,33 @@ def _drivetrain(out: Path) -> None:
     for name, r in split.items():
         print(f"| {name} | {r.t[-1]:.1f} | {r.mean_yaw_moment():.0f} |")
     plot_split_grip(split, out / "split_grip_launch.png")
+
+
+def _bbw(out: Path) -> None:
+    from brakelab.plotting import plot_bbw_transient, plot_bbw_zone, plot_rear_disc
+    from brakelab.scenarios_bbw import blend_rows, disc_traces, hairpin_blends, transient_study
+
+    print(
+        "| Track | Recovery | Brakes | Harvested (MJ) | Regen share of rear | "
+        "Max balance shift | Rear overload | Rear disc mean / max |"
+    )
+    print("|---|---|---|---:|---:|---:|---:|---:|")
+    for r in blend_rows():
+        print(
+            f"| {r.track} | {r.rules} | {r.system} | {r.harvested_mj:.2f} | "
+            f"{100 * r.regen_share:.0f}% | {r.max_balance_shift:.1f} pp | "
+            f"{100 * r.rear_overload:+.0f}% | {r.disc_mean:.0f} / {r.disc_max:.0f} °C |"
+        )
+    res, window, conv, bbw = hairpin_blends()
+    plot_bbw_zone(res, window, conv, bbw, out / "bbw_zone.png")
+    transients, sweep = transient_study()
+    print()
+    print("| Caliper time constant | Friction fills the gap | Regen trims the caliper |")
+    print("| ---: | ---: | ---: |")
+    for tau, fric, trim in sweep:
+        print(f"| {tau * 1000:.0f} ms | {fric:.2f} pp | {trim:.2f} pp |")
+    plot_bbw_transient(transients, sweep, out / "bbw_transient.png")
+    plot_rear_disc(disc_traces(), out / "rear_disc.png")
 
 
 def _bathurst(out: Path) -> None:

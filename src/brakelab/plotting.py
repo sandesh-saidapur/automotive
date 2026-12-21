@@ -535,3 +535,117 @@ def plot_bathurst(laps, corners: dict, path: Path) -> None:
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+def plot_bbw_zone(res, window, conv, bbw, path: Path) -> None:
+    """Hairpin zone, 2026 rules: who brakes the rear axle, and where the balance goes."""
+    # Crop to the braking itself, with a little either side.
+    idx = np.flatnonzero(window)
+    brk = idx[bbw.total[idx] > 0]
+    window = np.zeros_like(window)
+    window[max(brk[0] - 15, 0) : brk[-1] + 15] = True
+    s = res.track.s[window]
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(9, 7), sharex=True)
+    parts = [
+        (bbw.engine[window] / 1000, "engine braking", "#e07b39"),
+        (bbw.regen[window] / 1000, "MGU-K regen", "#2ca02c"),
+        (bbw.friction_rear[window] / 1000, "rear friction brake", "#2a6fdb"),
+    ]
+    bottom = np.zeros_like(s)
+    for y, label, color in parts:
+        ax1.fill_between(s, bottom, bottom + y, color=color, alpha=0.75, label=label, lw=0)
+        bottom = bottom + y
+    ax1.plot(s, bbw.rear_target[window] / 1000, color="k", lw=1.2, ls="--", label="rear target")
+    ax1.set_ylabel("Rear braking force (kN)")
+    ax1.legend(frameon=False, loc="upper right", fontsize=8)
+    ax1.set_title("Brake-by-wire into the hairpin (2026 rules): regen first, friction tops up")
+    ax2.plot(
+        s, conv.actual_balance[window] * 100, color="#d62728", lw=1.6, label="conventional brakes"
+    )
+    ax2.plot(s, bbw.actual_balance[window] * 100, color="#2a6fdb", lw=1.6, label="brake-by-wire")
+    ax2.axhline(bbw.balance * 100, color="k", lw=0.8, ls=":")
+    ax2.set_ylabel("Front share of braking (%)")
+    ax2.set_xlabel("Distance (m)")
+    ax2.legend(frameon=False, loc="lower left", fontsize=8)
+    for ax in (ax1, ax2):
+        ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_bbw_transient(transients: dict, sweep, path: Path) -> None:
+    """Rear axle through the hairpin zone with a 30 ms caliper: the two controllers."""
+    fig = plt.figure(figsize=(12, 6.5))
+    grid = fig.add_gridspec(2, 2, width_ratios=[2.2, 1])
+    colors = {"friction fills the gap": "#d62728", "regen trims the caliper": "#2a6fdb"}
+    any_tr = next(iter(transients.values()))
+    ax_f = fig.add_subplot(grid[0, 0])
+    ax_f.plot(any_tr.t, any_tr.rear_target / 1000, color="k", lw=1, ls="--", label="rear target")
+    ax_f.plot(any_tr.t, any_tr.engine / 1000, color="#e07b39", lw=1.2, label="engine braking")
+    for name, tr in transients.items():
+        ax_f.plot(
+            tr.t, tr.regen / 1000, color=colors[name], lw=1, alpha=0.8, label=f"regen ({name})"
+        )
+    ax_f.set_ylabel("Rear force (kN)")
+    ax_f.legend(frameon=False, fontsize=7, loc="upper right")
+    ax_f.grid(alpha=0.3)
+    ax_f.set_title("Downshifts step the engine braking; the controller must cancel each step")
+    ax_e = fig.add_subplot(grid[1, 0], sharex=ax_f)
+    for name, tr in transients.items():
+        ax_e.plot(
+            tr.t,
+            tr.balance_error,
+            color=colors[name],
+            lw=1.2,
+            label=f"{name}: peak {tr.peak_rearward:.2f} pp rearwards",
+        )
+    ax_e.axhline(0, color="k", lw=0.6)
+    ax_e.set_ylabel("Balance error (pp, + = rearwards)")
+    ax_e.set_xlabel("Time in the braking zone (s)")
+    ax_e.set_ylim(-3, 3)
+    ax_e.legend(frameon=False, fontsize=8, loc="lower right")
+    ax_e.grid(alpha=0.3)
+    on = any_tr.t[any_tr.total > 0.02 * any_tr.total.max()]
+    ax_f.set_xlim(on[0] - 0.3, on[-1] + 0.3)
+    ax_s = fig.add_subplot(grid[:, 1])
+    taus = [s[0] * 1000 for s in sweep]
+    ax_s.plot(
+        taus,
+        [s[1] for s in sweep],
+        "o-",
+        color=colors["friction fills the gap"],
+        label="friction fills the gap",
+    )
+    ax_s.plot(
+        taus,
+        [s[2] for s in sweep],
+        "o-",
+        color=colors["regen trims the caliper"],
+        label="regen trims the caliper",
+    )
+    ax_s.set_xlabel("Caliper time constant (ms)")
+    ax_s.set_ylabel("Peak rearward balance error (pp)")
+    ax_s.set_ylim(bottom=0)
+    ax_s.legend(frameon=False, fontsize=8)
+    ax_s.grid(alpha=0.3)
+    ax_s.set_title("A slower caliper only matters\nif regen doesn't cover for it")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_rear_disc(traces: dict, path: Path) -> None:
+    fig, ax = plt.subplots(figsize=(10, 4.2))
+    ax.axhspan(400, 900, color="#2ca02c", alpha=0.08, label="carbon working window")
+    colors = ["#d62728", "#e07b39", "#2a6fdb"]
+    for (name, (t, temp)), color in zip(traces.items(), colors, strict=False):
+        ax.plot(t, temp, color=color, lw=1.2, label=name)
+    ax.set_xlabel("Time (s)")
+    ax.set_ylabel("Rear disc temperature (°C)")
+    ax.set_title("Rear carbon discs over five laps with brake-by-wire: more regen, colder brakes")
+    ax.legend(frameon=False, fontsize=8, loc="upper left", ncol=2)
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
