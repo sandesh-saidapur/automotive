@@ -341,6 +341,89 @@ GT2 RS, 515 kW).
 - **The race car barely notices the hills (0.2 s net).** With more than twice its weight in
   downforce at speed, the slope is a small force next to its grip and power.
 
+## Phase 5 results: brake-by-wire and energy recovery
+
+Run with `brakelab bbw`.
+
+On a hybrid race car three things slow the rear axle at once: the friction brake, engine
+braking from the gear the car is in (phase 4), and regeneration by the MGU-K. The driver
+only sets the pedal and a front/rear brake balance. If the rear friction brake ignored
+the other two, the rear would get far more braking than the balance asks for. A
+**rear brake-by-wire** (BBW) system takes engine braking and regen off the rear friction
+brake so the balance the driver set never moves.
+
+The regen limits come from the F1 power unit rules: a 120 kW MGU-K recovering up to 2 MJ
+a lap (2014 to 2025), and a 350 kW MGU-K recovering up to 8.5 MJ a lap (2026). Regen is
+also limited by the machine's torque through the gears.
+
+### Who brakes the rear axle
+
+![Brake-by-wire in the hairpin](docs/figures/bbw_zone.png)
+
+Into the hairpin under the 2026 rules, regen and engine braking cover the rear at first
+and the friction brake tops up. As the car slows, regen runs into its power limit less
+and covers more of the rear target, until the friction brake does nothing at all.
+
+With a conventional hydraulic rear brake, the same regen comes on top of the pedal. The
+front share of braking falls from the 58% the driver set to 51% at the start of the
+zone, and to nothing at the end.
+
+| Track | Recovery | Brakes | Harvested | Regen share of rear | Max balance shift | Rear overload | Rear disc mean / max |
+|---|---|---|---:|---:|---:|---:|---:|
+| Generic circuit | none | conventional | 0 | 0% | 15 pp | +17% | 843 / 1091 °C |
+| Generic circuit | none | brake-by-wire | 0 | 0% | 0 | -2% | 776 / 999 °C |
+| Generic circuit | 2014-25 (120 kW, 2 MJ) | conventional | 0.91 MJ | 17% | 37 pp | +47% | 768 / 988 °C |
+| Generic circuit | 2014-25 (120 kW, 2 MJ) | brake-by-wire | 0.84 MJ | 19% | 0 | -2% | 613 / 775 °C |
+| Generic circuit | 2026 (350 kW, 8.5 MJ) | conventional | 2.53 MJ | 40% | 58 pp | +105% | 636 / 807 °C |
+| Generic circuit | 2026 (350 kW, 8.5 MJ) | brake-by-wire | 2.10 MJ | 47% | 0 | -2% | 367 / 471 °C |
+| Bathurst | 2026 (350 kW, 8.5 MJ) | conventional | 5.57 MJ | 45% | 58 pp | +112% | 729 / 888 °C |
+| Bathurst | 2026 (350 kW, 8.5 MJ) | brake-by-wire | 4.23 MJ | 50% | 0 | +1% | 385 / 484 °C |
+
+"Rear overload" is the peak rear braking force above what the rear tyres can grip.
+Above zero the rear wheels lock. Run `brakelab bbw` for all twelve rows.
+
+- **Without brake-by-wire, a 2026-spec car is undriveable on the brakes.** At peak, the
+  rear axle gets twice what its tyres can grip. Even engine braking alone moves the
+  balance 15 points rearwards, and that is why BBW arrived in F1 with the 2014 hybrids.
+- **Brake-by-wire costs some harvest.** Keeping the rear at its share of braking caps
+  regen at that share. It gives up 0.4 MJ a lap on the generic circuit and 1.3 MJ at
+  Bathurst against an uncontrolled system that over-brakes the rear.
+- **Rear-axle braking alone can't reach 8.5 MJ a lap.** Even Bathurst, with its long
+  braking zones, gets 4.2 MJ. The rest has to come from harvesting on part throttle,
+  which is one of the big strategy questions of the 2026 rules.
+- **More regen means colder rear brakes.** Under the 2026 rules the rear carbon discs
+  average 367 °C on the generic circuit and spend most of the lap below their 400 to
+  900 °C working window. That changes how rear brake cooling and disc size are chosen.
+
+![Rear disc temperature](docs/figures/rear_disc.png)
+
+### Transients: a slow caliper and a fast motor
+
+![Brake-by-wire transients](docs/figures/bbw_transient.png)
+
+The quasi-static study assumes every actuator is instant. In the time domain, a rear
+caliper takes tens of milliseconds to build pressure, the electric machine a few, and
+engine braking jumps at every downshift. Two BBW controllers go through the hairpin zone:
+
+- **Friction fills the gap:** regen does what it can of `target - engine`, and the
+  caliper is asked for the rest. The caliper's lag leaves the rear over-braked as regen
+  ramps up and at each downshift.
+- **Regen trims the caliper:** the caliper gets the same command, but regen is asked for
+  `target - engine - measured caliper force`. The fast machine fills whatever the slow
+  caliper hasn't delivered yet.
+
+| Caliper time constant | Friction fills the gap | Regen trims the caliper |
+| ---: | ---: | ---: |
+| 10 ms | 0.32 pp | 0.32 pp |
+| 30 ms | 1.33 pp | 0.32 pp |
+| 60 ms | 2.60 pp | 0.32 pp |
+
+These are peak rearward balance errors under hard braking. With regen trimming, the
+caliper's speed stops mattering. The 0.3 points left come from engine braking lagging
+the gear change, which the controller estimates from gear and speed but can't measure.
+The forward error at the very start of braking is the caliper building pressure, which
+is the safe direction.
+
 ## How the model works
 
 **Tyre.** The Pacejka Magic Formula gives the friction coefficient as a function of
@@ -449,6 +532,11 @@ Phase 4b checks the Bathurst track against its published length, height and stee
 grade, that the loop closes, that flat tracks give the same result as before, that an
 uphill straight is slower than a downhill one, that crests lower and dips raise the
 corner limit, and that climbing costs time while descending gives some of it back.
+Phase 5 checks that regen respects its torque and power limits, that every braking
+sample adds up, that brake-by-wire holds the balance and keeps the rears within grip
+while a conventional system gets worse with more regen, that the per-lap harvest limit
+is enforced, that more regen means colder rear discs, and that regen trimming cancels
+caliper lag.
 
 ## Quick start
 
@@ -465,6 +553,7 @@ brakelab corner                          # phase 2b: swerve and trail braking
 brakelab drivetrain                      # phase 3: acceleration, shifts, diffs
 brakelab lap                             # phase 4: lap time, gearing, engine braking
 brakelab bathurst                        # phase 4b: Mount Panorama with elevation
+brakelab bbw                             # phase 5: brake-by-wire and energy recovery
 brakelab correlate --event Monza         # phase 4: against real telemetry (needs fastf1)
 pytest                                   # run the checks
 ```
@@ -488,8 +577,8 @@ print(f"{result.stopping_distance:.1f} m")
 | 3 | Drivetrain: engine and MGU-K torque maps, 8-speed gearbox, clutch, torsional drive shafts, open, limited-slip and locked differentials, upshift point and shift-time studies | Done |
 | 4 | Lap-time simulator, downshifts and engine braking, gear ratio optimisation, shift-time cost per lap, FastF1 correlation tool | Done |
 | 4b | Elevation in the lap sim (gradient, crests and dips), Mount Panorama, Bathurst | Done |
-| 5 | Brake-by-wire and energy recovery: blend regeneration, friction and engine braking under a power limit while keeping brake balance stable | Next |
-| 6 | Gearbox health monitoring: synthetic test-bench data (speed, torque, oil temperature) with injected faults and an ML anomaly detector | |
+| 5 | Brake-by-wire and energy recovery: blend regeneration, friction and engine braking under power and energy limits while keeping brake balance stable; caliper and motor transients; rear disc temperature | Done |
+| 6 | Gearbox health monitoring: synthetic test-bench data (speed, torque, oil temperature) with injected faults and an ML anomaly detector | Next |
 | 7 | Hardware in the loop: controller in C on a microcontroller, talking to the simulation over CAN; unit tests, MISRA-style checks, ISO 26262 safety concept | |
 | 8 | Showcase: live web dashboard, gearbox CAD layout, optional small test rig, technical write-up | |
 
@@ -519,8 +608,10 @@ src/brakelab/
   scenarios_lap.py  Lap, engine braking split, shift cost, gearing (phase 4)
   tracks.py       Real circuits from public facts: Mount Panorama (phase 4b)
   scenarios_bathurst.py  Bathurst lap, climb and descent split (phase 4b)
+  bbw.py          Rear brake-by-wire, regen limits, transients, disc heat (phase 5)
+  scenarios_bbw.py  Recovery rules x brake systems, transient and disc studies (phase 5)
   plotting.py     Figures
-  cli.py          `brakelab compare | balance | thermal | corner | drivetrain | lap | bathurst | correlate`
+  cli.py          `brakelab compare | balance | thermal | corner | drivetrain | lap | bathurst | bbw | correlate`
 tests/            Physics and controller checks
 docs/figures/     Generated plots
 ```
@@ -536,8 +627,9 @@ docs/figures/     Generated plots
 - The drivetrain runs in a straight line on its own model. Coupling it to the cornering
   model, and modelling the clutch slip and gear synchronisers in detail, come later.
 - A seamless shift is idealised as an instant ratio change.
-- The lap simulator is quasi-steady-state: no transient yaw or suspension dynamics, a
-  fixed racing line, and no energy-store limits on the MGU-K yet (phase 5).
+- The lap simulator is quasi-steady-state: no transient yaw or suspension dynamics, and
+  a fixed racing line. Phase 5 blends braking on the lap's fixed speed trace; regen does
+  not yet change the lap (no deployment, no state of charge, no part-throttle harvesting).
 - Track camber and banking are not modelled yet, and Bathurst has plenty of both
   (The Dipper and Forrest's Elbow in particular). Real-track corner radii are estimates.
 - Tyre, brake and car parameters are representative, not any manufacturer's data.
