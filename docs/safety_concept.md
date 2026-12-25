@@ -79,8 +79,9 @@ stable direction (the car understeers instead of spinning).
 
 - C99, no heap, no recursion, fixed 1 ms step, all state in one struct passed by pointer.
 - `gcc -std=c99 -Wall -Wextra -Wpedantic -Wconversion -Wshadow ... -Werror`.
-- cppcheck with the MISRA C:2012 addon: no findings, no deviations
-  (`firmware/misra_deviations.txt`). The rule texts are not bundled, so findings show as
+- cppcheck with the MISRA C:2012 addon: no findings apart from one documented advisory
+  deviation (rule 8.7 for the public API, whose callers are outside the analysed files;
+  see `firmware/misra_deviations.txt`). The rule texts are not bundled, so findings show as
   rule numbers.
 - clang-tidy `bugprone-*`, `cert-*`, `clang-analyzer-*` as errors.
 - Unit tests on the host (`make -C firmware test`) and back-to-back tests against the

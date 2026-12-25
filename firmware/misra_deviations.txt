@@ -1,1 +1,9 @@
-# MISRA C:2012 deviations (rule:file). None at present.
+// MISRA C:2012 deviations (cppcheck suppression format: rule:file).
+//
+// D1, Rule 8.7 (advisory): "functions referenced in only one translation unit should not
+// have external linkage". The flagged functions are the controller's public API in
+// bbw_can.h and bbw_ctrl.h. Their callers (the vehicle side, the unit tests and the
+// Python loop through ctypes) are outside the analysed source set, so cppcheck sees
+// no other unit using them. Making them static would remove the API.
+misra-c2012-8.7:src/bbw_can.c
+misra-c2012-8.7:src/bbw_ctrl.c

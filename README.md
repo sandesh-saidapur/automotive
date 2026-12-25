@@ -538,7 +538,7 @@ it into embedded-style firmware:
    calls it through ctypes, one frame at a time, with 1 ms bus latency each way. Fault
    injectors drop, corrupt or freeze frames, or make the caliper lose pressure.
 5. **Checks**: 49 C unit test checks, gcc with `-Werror -Wconversion`, cppcheck with the
-   MISRA C:2012 addon (no findings, no deviations) and clang-tidy, all in CI.
+   MISRA C:2012 addon (no findings apart from one documented advisory deviation) and clang-tidy, all in CI.
 
 The [functional safety concept](docs/safety_concept.md) does the ISO 26262 side: item
 definition, hazard analysis (a rear over-brake that spins the car rates ASIL D), safety
