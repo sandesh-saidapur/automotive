@@ -55,3 +55,9 @@ def test_hil_command(tmp_path):
     main(["hil", "--out", str(tmp_path)])
     assert (tmp_path / "hil_back_to_back.png").exists()
     assert (tmp_path / "hil_faults.png").exists()
+
+
+def test_gearbox_command(tmp_path):
+    main(["gearbox", "--out", str(tmp_path)])
+    assert (tmp_path / "gearbox_layout.png").exists()
+    assert (tmp_path / "gearbox_profiles.dxf").exists()

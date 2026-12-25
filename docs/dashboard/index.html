@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BrakeLab dashboard</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e4e4e0;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --seq-lo: #cce3fd; --seq-hi: #0e3d7e; --critical: #d03b3b; --good: #0a8a2a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #2a2a2a;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --seq-lo: #1757ac; --seq-hi: #cce3fd; --critical: #eb6263; --good: #0aac23;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 28px clamp(14px, 3vw, 40px) 60px; }
+header { max-width: 1240px; margin: 0 auto 22px; }
+h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+h2 { font-size: 17px; margin: 0 0 2px; }
+.sub { color: var(--text-secondary); margin: 0; max-width: 760px; }
+main { max-width: 1240px; margin: 0 auto; display: grid; gap: 18px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; }
+.card > .sub { margin-bottom: 12px; font-size: 13px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.tile .k { color: var(--text-secondary); font-size: 12px; }
+.tile .v { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .n { color: var(--text-secondary); font-size: 12px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+button.seg { border: 1px solid var(--border); background: transparent; color: var(--text-primary); padding: 5px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 13px; }
+button.seg[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); }
+input[type=range] { flex: 1; min-width: 160px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 18px; }
+@media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--text-secondary); font-size: 11px; }
+.axis line, .axis path { stroke: var(--grid); }
+.readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; margin-top: 10px; }
+.readout div { font-size: 12px; color: var(--text-secondary); }
+.readout b { display: block; font-size: 18px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); margin: 4px 0 6px; }
+.legend i { display: inline-block; width: 12px; height: 4px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.tip { position: fixed; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); display: none; z-index: 10; white-space: nowrap; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 500; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid currentColor; }
+footer { max-width: 1240px; margin: 20px auto 0; color: var(--text-secondary); font-size: 12px; }
+a { color: var(--series-1); }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<header>
+  <h1>BrakeLab</h1>
+  <p class="sub">A braking and drivetrain digital twin of a hybrid race car: lap simulation, brake-by-wire with energy recovery, a C controller tested over CAN, a gearbox design and gearbox health monitoring. Every number here comes from the models in the <a href="https://github.com/sandesh-saidapur/automotive">repository</a>.</p>
+</header>
+<main>
+  <section class="tiles" id="tiles" aria-label="Headline results"></section>
+
+  <section class="card">
+    <h2>Lap replay</h2>
+    <p class="sub">Race car, 2026-style hybrid rules. Press play or drag the slider. The track is coloured by speed.</p>
+    <div class="row">
+      <span id="trackBtns"></span>
+      <button class="seg" id="play" aria-pressed="false">Play</button>
+      <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Position on the lap">
+    </div>
+    <div class="grid2">
+      <div>
+        <svg id="map" viewBox="0 0 420 380" role="img" aria-label="Track map coloured by speed"></svg>
+        <div class="readout" id="readout"></div>
+      </div>
+      <div>
+        <div id="speedChart"></div>
+        <div id="gearChart"></div>
+        <div class="legend" id="splitLegend"></div>
+        <div id="splitChart"></div>
+        <div id="elevChart"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Brake-by-wire controller under faults</h2>
+    <p class="sub">The C firmware running in the loop over a simulated CAN bus. Each fault starts 0.3 s into the hardest braking zone. Positive error means too much rear braking, which spins the car.</p>
+    <div class="row" id="faultBtns"></div>
+    <div class="legend"><span><i style="background:var(--series-1)"></i>with E2E checks, timeouts and plausibility</span><span><i style="background:var(--series-2)"></i>safety mechanisms off</span></div>
+    <div id="faultChart"></div>
+    <p class="sub" id="faultNote"></p>
+  </section>
+
+  <section class="card">
+    <h2>Gearbox layout</h2>
+    <p class="sub" id="gbNote"></p>
+    <div class="grid2">
+      <div id="gbDraw"></div>
+      <div style="overflow-x:auto"><table id="gbTable"></table></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Gearbox health: run to failure</h2>
+    <p class="sub">A fault grows from nothing to full severity over 30 bench laps. The detector was trained on healthy data only. The alarm needs one gear over the threshold on two laps running.</p>
+    <div class="row" id="healthBtns"></div>
+    <div class="legend"><span><i style="background:var(--series-1)"></i>share of snapshots flagged, worst gear</span><span><i style="background:var(--series-4)"></i>fault severity</span></div>
+    <div id="healthChart"></div>
+    <p class="sub" id="healthNote"></p>
+  </section>
+</main>
+<footer id="foot"></footer>
+<div class="tip" id="tip"></div>
+</div>
+<script>
+"use strict";
+const NS = "http://www.w3.org/2000/svg";
+const css = (v) => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(v).trim();
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function txt(parent, x, y, s, attrs = {}) { const t = el("text", { x, y, ...attrs }, parent); t.textContent = s; return t; }
+const tip = document.getElementById("tip");
+function showTip(evt, html) {
+  tip.replaceChildren();
+  for (const line of html) { const d = document.createElement("div"); d.textContent = line; tip.appendChild(d); }
+  tip.style.display = "block";
+  const w = tip.offsetWidth;
+  tip.style.left = Math.min(evt.clientX + 14, window.innerWidth - w - 8) + "px";
+  tip.style.top = (evt.clientY + 14) + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+function ticks(lo, hi, n = 5) {
+  const span = hi - lo || 1, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n) || mag * 10;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+
+/* Line chart with a shared crosshair. series: [{name, y, color, step, area, stack, unit}] */
+function lineChart(host, { x, series, height = 150, yLabel = "", xLabel = "", yMin, yMax, stacked = false, xFmt = (v) => v, onHover, bands, markers = [], hlines = [] }) {
+  host.replaceChildren();
+  const W = Math.max(320, host.clientWidth || 640), H = height, m = { l: 46, r: 12, t: 20, b: xLabel ? 32 : 18 };
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": yLabel }, host);
+  const n = x.length;
+  let tops = series.map((s) => s.y);
+  if (stacked) { const acc = new Array(n).fill(0); tops = series.map((s) => s.y.map((v, i) => (acc[i] += Math.max(v, 0)))); }
+  const all = tops.flat().filter(Number.isFinite);
+  const lo = yMin ?? Math.min(0, ...all), hi = yMax ?? Math.max(...all) * 1.05;
+  const x0 = x[0], x1 = x[n - 1];
+  const X = (v) => m.l + ((v - x0) / (x1 - x0)) * (W - m.l - m.r);
+  const Y = (v) => m.t + (1 - (Math.min(Math.max(v, lo), hi) - lo) / (hi - lo)) * (H - m.t - m.b);
+  const g = el("g", { class: "axis" }, svg);
+  for (const t of ticks(lo, hi, 4)) { el("line", { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t) }, g); txt(svg, m.l - 6, Y(t) + 3.5, t, { "text-anchor": "end" }); }
+  for (const t of ticks(x0, x1, 6)) txt(svg, X(t), H - m.b + 13, xFmt(t), { "text-anchor": "middle" });
+  if (xLabel) txt(svg, (m.l + W - m.r) / 2, H - 2, xLabel, { "text-anchor": "middle" });
+  txt(svg, 4, 2, yLabel, { "dominant-baseline": "hanging" });
+  if (bands) for (const b of bands) el("rect", { x: X(b.from), y: m.t, width: Math.max(1, X(b.to) - X(b.from)), height: H - m.t - m.b, fill: b.color, opacity: 0.13 }, svg);
+  for (const h of hlines) { el("line", { x1: m.l, x2: W - m.r, y1: Y(h.y), y2: Y(h.y), stroke: h.color || css("--text-secondary"), "stroke-dasharray": "4 3", "stroke-width": 1 }, svg); if (h.label) txt(svg, W - m.r, Y(h.y) - 4, h.label, { "text-anchor": "end" }); }
+  if (lo < 0 && hi > 0) el("line", { x1: m.l, x2: W - m.r, y1: Y(0), y2: Y(0), stroke: css("--text-secondary"), "stroke-width": 0.8 }, svg);
+  const path = (ys, step) => ys.map((v, i) => { const px = X(x[i]).toFixed(1), py = Y(v).toFixed(1); if (!i) return `M${px},${py}`; return step ? `H${px}V${py}` : `L${px},${py}`; }).join("");
+  series.forEach((s, k) => {
+    if (stacked) {
+      const top = tops[k], bot = k ? tops[k - 1] : new Array(n).fill(0);
+      let d = path(top) + bot.map((v, i) => `L${X(x[n - 1 - i]).toFixed(1)},${Y(bot[n - 1 - i]).toFixed(1)}`).join("") + "Z";
+      el("path", { d, fill: s.color, stroke: css("--surface-1"), "stroke-width": 1 }, svg);
+    } else {
+      el("path", { d: path(s.y, s.step), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }, svg);
+    }
+  });
+  for (const mk of markers) { el("line", { x1: X(mk.x), x2: X(mk.x), y1: m.t, y2: H - m.b, stroke: mk.color, "stroke-dasharray": "3 3" }, svg); txt(svg, X(mk.x) + 4, m.t + 12, mk.label, {}); }
+  const cur = el("line", { y1: m.t, y2: H - m.b, stroke: css("--text-primary"), "stroke-width": 1, opacity: 0.6, visibility: "hidden" }, svg);
+  const dots = series.map((s) => el("circle", { r: 4, fill: s.color, stroke: css("--surface-1"), "stroke-width": 2, visibility: "hidden" }, svg));
+  const idxAt = (xv) => { let a = 0, b = n - 1; while (b - a > 1) { const c = (a + b) >> 1; if (x[c] < xv) a = c; else b = c; } return Math.abs(x[a] - xv) < Math.abs(x[b] - xv) ? a : b; };
+  function setCursor(i) {
+    cur.setAttribute("x1", X(x[i])); cur.setAttribute("x2", X(x[i])); cur.setAttribute("visibility", "visible");
+    series.forEach((s, k) => { dots[k].setAttribute("cx", X(x[i])); dots[k].setAttribute("cy", Y(tops[k][i])); dots[k].setAttribute("visibility", "visible"); });
+  }
+  const hit = el("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent" }, svg);
+  hit.addEventListener("pointermove", (e) => {
+    const r = svg.getBoundingClientRect();
+    const xv = x0 + ((e.clientX - r.left) / r.width * W - m.l) / (W - m.l - m.r) * (x1 - x0);
+    const i = idxAt(xv);
+    setCursor(i);
+    showTip(e, [xFmt(x[i]) + (xLabel ? " " + xLabel.replace(/^.*\((.*)\)$/, "$1") : ""), ...series.map((s) => `${s.name}: ${(+s.y[i]).toFixed(s.dp ?? 1)}${s.unit || ""}`)]);
+    if (onHover) onHover(i);
+  });
+  hit.addEventListener("pointerleave", hideTip);
+  return { setCursor };
+}
+
+function render(D) {
+  const L = D.laps, H = D.hil, GB = D.gearbox, HL = D.health;
+  // ---- tiles
+  const crack = HL.run_to_failure.find((r) => r.fault === "tooth_crack");
+  const comm = H.faults.filter((f) => f.name !== "caliper loses pressure");
+  const tiles = [
+    ["Bathurst lap, race car", fmtLap(L.bathurst.lap_time_s), `road car ${fmtLap(L.bathurst.road_lap_time_s)}`],
+    ["Top speed", `${Math.round(L.generic.top_speed_kmh)} km/h`, "test circuit"],
+    ["Energy recovered", `${L.bathurst.harvest_mj} MJ`, "per Bathurst lap, braking only"],
+    ["Controller safe state", `${Math.max(...comm.map((f) => f.safe_ms))} ms`, "after a CAN fault, budget 50 ms"],
+    ["Gear centre distance", `${GB.centre_distance_mm} mm`, `module ${GB.module_mm} mm, ${GB.input_torque_nm} N·m input`],
+    ["Cracked tooth found", `lap ${crack.detected_lap + 1}`, `of 30, gear ${crack.detected_gear} named`],
+  ];
+  const tl = document.getElementById("tiles");
+  for (const [k, v, n] of tiles) { const d = document.createElement("div"); d.className = "tile"; for (const [c, s] of [["k", k], ["v", v], ["n", n]]) { const e = document.createElement("div"); e.className = c; e.textContent = s; d.appendChild(e); } tl.appendChild(d); }
+
+  // ---- lap replay
+  let track = "bathurst", idx = 0, playing = false, charts = {};
+  const tb = document.getElementById("trackBtns");
+  for (const [key, label] of [["bathurst", "Mount Panorama, Bathurst"], ["generic", "Test circuit"]]) {
+    const b = document.createElement("button"); b.className = "seg"; b.textContent = label; b.dataset.k = key;
+    b.addEventListener("click", () => { track = key; idx = 0; drawLap(); }); tb.appendChild(b); tb.append(" ");
+  }
+  const scrub = document.getElementById("scrub"), playBtn = document.getElementById("play");
+  function drawLap() {
+    const T = L[track], n = T.s.length;
+    for (const b of tb.querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.k === track);
+    scrub.max = n - 1;
+    // map
+    const map = document.getElementById("map"); map.replaceChildren();
+    const xs = T.x, ys = T.y, minx = Math.min(...xs), maxx = Math.max(...xs), miny = Math.min(...ys), maxy = Math.max(...ys);
+    const sc = Math.min(380 / (maxx - minx), 330 / (maxy - miny));
+    const MX = (v) => 20 + (v - minx) * sc + (380 - (maxx - minx) * sc) / 2, MY = (v) => 20 + (maxy - v) * sc + (330 - (maxy - miny) * sc) / 2;
+    const vmin = Math.min(...T.v_kmh), vmax = Math.max(...T.v_kmh);
+    const lo = hex(css("--seq-lo")), hi = hex(css("--seq-hi"));
+    el("polyline", { points: xs.map((v, i) => `${MX(v)},${MY(ys[i])}`).join(" "), fill: "none", stroke: css("--border"), "stroke-width": 10, "stroke-linejoin": "round" }, map);
+    for (let i = 0; i < n - 1; i++) {
+      const f = (T.v_kmh[i] - vmin) / (vmax - vmin);
+      el("line", { x1: MX(xs[i]), y1: MY(ys[i]), x2: MX(xs[i + 1]), y2: MY(ys[i + 1]), stroke: mix(lo, hi, f), "stroke-width": 5, "stroke-linecap": "round" }, map);
+    }
+    for (const [name, s] of Object.entries(T.corners)) {
+      const j = T.s.findIndex((v) => v >= s); if (j < 0) continue;
+      txt(map, MX(xs[j]) + 7, MY(ys[j]) + 3, name, { "font-size": 9.5 });
+    }
+    el("circle", { cx: MX(xs[0]), cy: MY(ys[0]), r: 3, fill: css("--text-primary") }, map);
+    txt(map, MX(xs[0]) + 8, MY(ys[0]) + 14, "start/finish", { "font-size": 9.5 });
+    // speed legend
+    const lg = el("g", {}, map);
+    for (let k = 0; k < 20; k++) el("rect", { x: 280 + k * 6, y: 368, width: 6, height: 6, fill: mix(lo, hi, k / 19) }, lg);
+    txt(map, 280, 362, `${Math.round(vmin)} km/h`); txt(map, 400, 362, `${Math.round(vmax)}`, { "text-anchor": "end" });
+    const car = el("circle", { r: 7, fill: css("--series-2"), stroke: css("--surface-1"), "stroke-width": 2.5 }, map);
+    charts.car = (i) => { car.setAttribute("cx", MX(xs[i])); car.setAttribute("cy", MY(ys[i])); };
+    // charts
+    const km = T.s.map((v) => v / 1000);
+    const hover = (i) => setIdx(i, true);
+    const common = { x: km, xFmt: (v) => (+v).toFixed(1), onHover: hover };
+    charts.speed = lineChart(document.getElementById("speedChart"), { ...common, series: [{ name: "Speed", y: T.v_kmh, color: css("--series-1"), unit: " km/h", dp: 0 }], yLabel: "Speed (km/h)", height: 150 });
+    charts.gear = lineChart(document.getElementById("gearChart"), { ...common, series: [{ name: "Gear", y: T.gear, color: css("--series-1"), step: true, dp: 0 }], yLabel: "Gear", height: 95, yMin: 0, yMax: 8.5 });
+    const split = [["Front friction", T.front_kn, "--series-1"], ["Rear friction", T.rear_friction_kn, "--series-2"], ["Engine braking", T.engine_kn, "--series-3"], ["MGU-K regen", T.regen_kn, "--series-4"]];
+    const sl = document.getElementById("splitLegend"); sl.replaceChildren();
+    for (const [name, , c] of split) { const s = document.createElement("span"); const i = document.createElement("i"); i.style.background = css(c); s.append(i, name); sl.appendChild(s); }
+    charts.split = lineChart(document.getElementById("splitChart"), { ...common, series: split.map(([name, y, c]) => ({ name, y, color: css(c), unit: " kN" })), stacked: true, yLabel: "Braking force (kN)", height: 150 });
+    charts.elev = lineChart(document.getElementById("elevChart"), { ...common, series: [{ name: "Elevation", y: T.z, color: css("--series-1"), unit: " m", dp: 0 }], yLabel: "Elevation (m)", xLabel: "Distance (km)", height: 110, yMin: Math.min(...T.z) - 5, yMax: Math.max(...T.z, 10) + 5 });
+    setIdx(0);
+  }
+  function setIdx(i, fromHover = false) {
+    const T = L[track]; idx = i; scrub.value = i;
+    charts.car(i);
+    if (!fromHover) for (const k of ["speed", "gear", "split", "elev"]) charts[k].setCursor(i);
+    else for (const k of ["speed", "gear", "split", "elev"]) charts[k].setCursor(i);
+    const items = [["Time", `${T.t[i].toFixed(1)} s`], ["Speed", `${Math.round(T.v_kmh[i])} km/h`], ["Gear", T.gear[i]], ["Engine", `${Math.round(T.rpm[i])} rpm`], ["Long.", `${T.ax_g[i].toFixed(1)} g`], ["Lateral", `${Math.abs(T.ay_g[i]).toFixed(1)} g`], ["Height", `${T.z[i].toFixed(0)} m`]];
+    const ro = document.getElementById("readout"); ro.replaceChildren();
+    for (const [k, v] of items) { const d = document.createElement("div"); const b = document.createElement("b"); b.textContent = v; d.append(k, b); ro.appendChild(d); }
+  }
+  scrub.addEventListener("input", () => setIdx(+scrub.value));
+  let last = 0, simT = 0;
+  function frame(ts) {
+    if (!playing) return;
+    const T = L[track];
+    const dt = last ? (ts - last) / 1000 : 0; last = ts;
+    simT += dt * 1.0;
+    if (simT > T.t[T.t.length - 1]) simT = 0;
+    let j = T.t.findIndex((v) => v >= simT); if (j < 0) j = 0;
+    setIdx(j);
+    requestAnimationFrame(frame);
+  }
+  playBtn.addEventListener("click", () => {
+    playing = !playing; playBtn.setAttribute("aria-pressed", playing); playBtn.textContent = playing ? "Pause" : "Play";
+    if (playing) { last = 0; simT = L[track].t[idx]; requestAnimationFrame(frame); }
+  });
+  drawLap();
+
+  // ---- faults
+  const fb = document.getElementById("faultBtns");
+  const drawFault = (k) => {
+    for (const [j, b] of [...fb.children].entries()) b.setAttribute("aria-pressed", j === k);
+    const f = H.faults[k];
+    const bands = []; let start = null;
+    f.state.forEach((s, i) => { if (s === 3 && start === null) start = H.t[i]; if (s !== 3 && start !== null) { bands.push({ from: start, to: H.t[i], color: css("--good") }); start = null; } });
+    if (start !== null) bands.push({ from: start, to: H.t[H.t.length - 1], color: css("--good") });
+    lineChart(document.getElementById("faultChart"), {
+      x: H.t, xFmt: (v) => (+v).toFixed(1), xLabel: "Time in the braking zone (s)", yLabel: "Balance error (pp)", height: 230, yMin: -30, yMax: 60,
+      series: [{ name: "Safety on", y: f.on_error_pp, color: css("--series-1"), unit: " pp" }, { name: "Safety off", y: f.off_error_pp, color: css("--series-2"), unit: " pp" }],
+      bands, markers: [{ x: f.start_s, label: "fault", color: css("--text-secondary") }],
+    });
+    const det = f.degraded_ms != null ? `degraded after ${f.degraded_ms} ms, ` : "";
+    document.getElementById("faultNote").textContent = `Detected: ${det}safe state (green band, hydraulic backup) after ${f.safe_ms} ms. Worst rearward error ${f.peak_rearward_on_pp} pp with the checks, ${f.peak_rearward_off_pp} pp without.`;
+  };
+  H.faults.forEach((f, k) => { const b = document.createElement("button"); b.className = "seg"; b.textContent = f.name; b.addEventListener("click", () => drawFault(k)); fb.appendChild(b); });
+  drawFault(0);
+
+  // ---- gearbox
+  document.getElementById("gbNote").textContent = `Tooth counts and face widths picked by the design module for the phase 4 ratios at ${GB.input_torque_nm} N·m (engine plus MGU-K). All gear pairs share one ${GB.centre_distance_mm} mm centre distance. Final drive: drop gear then a ${GB.bevel[0]}:${GB.bevel[1]} bevel, ${GB.final_ratio} overall (target ${GB.final_target}).`;
+  drawGearbox(GB);
+  const tbl = document.getElementById("gbTable");
+  const head = ["Gear", "Teeth", "Ratio", "Error", "Face", "Bending", "Contact"];
+  const tr0 = document.createElement("tr"); for (const h of head) { const th = document.createElement("th"); th.textContent = h; tr0.appendChild(th); } tbl.appendChild(tr0);
+  for (const p of GB.pairs) {
+    const tr = document.createElement("tr");
+    for (const c of [p.label, `${p.z[0]}:${p.z[1]}`, p.ratio.toFixed(3), `${p.error_pct > 0 ? "+" : ""}${p.error_pct.toFixed(2)}%`, `${p.face_mm} mm`, `${p.bending_mpa} MPa`, `${p.contact_mpa} MPa`]) { const td = document.createElement("td"); td.textContent = c; tr.appendChild(td); }
+    tbl.appendChild(tr);
+  }
+
+  // ---- health
+  const hb = document.getElementById("healthBtns");
+  const names = { tooth_crack: "Cracked tooth", wear: "Gear wear", bearing: "Bearing defect", cooling: "Blocked oil cooler" };
+  const drawHealth = (k) => {
+    for (const [j, b] of [...hb.children].entries()) b.setAttribute("aria-pressed", j === k);
+    const r = HL.run_to_failure[k];
+    const laps = r.severity.map((_, i) => i + 1);
+    lineChart(document.getElementById("healthChart"), {
+      x: laps, xFmt: (v) => Math.round(v), xLabel: "Bench lap", yLabel: "Share / severity", height: 210, yMin: 0, yMax: 1,
+      series: [{ name: "Flagged, worst gear", y: r.worst_gear_fraction, color: css("--series-1"), dp: 2 }, { name: "Severity", y: r.severity, color: css("--series-4"), dp: 2 }],
+      hlines: [{ y: r.lap_threshold, label: "alarm threshold" }],
+      markers: r.detected_lap != null ? [{ x: r.detected_lap + 1, label: "alarm", color: css("--critical") }] : [],
+    });
+    const g = r.detected_gear ? `, and it points to gear ${r.detected_gear}` : ", spread over all gears";
+    document.getElementById("healthNote").textContent = r.detected_lap != null ? `Alarm on lap ${r.detected_lap + 1} at severity ${r.severity[r.detected_lap].toFixed(2)}${g}.` : "No alarm.";
+  };
+  HL.run_to_failure.forEach((r, k) => { const b = document.createElement("button"); b.className = "seg"; b.textContent = names[r.fault] || r.fault; b.addEventListener("click", () => drawHealth(k)); hb.appendChild(b); });
+  drawHealth(0);
+  let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { const i = idx; drawLap(); setIdx(i); drawFault([...fb.children].findIndex((b) => b.getAttribute("aria-pressed") === "true")); drawHealth([...hb.children].findIndex((b) => b.getAttribute("aria-pressed") === "true")); }, 200); });
+  document.getElementById("foot").textContent = `BrakeLab ${D.version}. Representative parameters, not any manufacturer's data.`;
+}
+
+function drawGearbox(GB) {
+  const host = document.getElementById("gbDraw"); host.replaceChildren();
+  const pairs = GB.pairs.filter((p) => p.label !== "drop");
+  const a = GB.centre_distance_mm, maxD = Math.max(...pairs.map((p) => p.d_mm[1]));
+  const len = GB.cluster_length_mm;
+  const W = 420, H = 400, sc = Math.min((W - 90) / len, (H - 60) / (a + maxD / 2 + pairs[0].d_mm[0] / 2 + 30));
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Gearbox side section" }, host);
+  const yIn = 20 + (pairs[pairs.length - 1].d_mm[0] / 2 + 10) * sc, yOut = yIn + a * sc;
+  let x = 70;
+  pairs.forEach((p, i) => {
+    const w = p.face_mm * sc;
+    const c = css("--series-1");
+    for (const [yc, d, op] of [[yIn, p.d_mm[0], 0.9], [yOut, p.d_mm[1], 0.55]]) {
+      const r = el("rect", { x, y: yc - d * sc / 2, width: w, height: d * sc, rx: 1.5, fill: c, "fill-opacity": op, stroke: css("--surface-1"), "stroke-width": 1 }, svg);
+      r.addEventListener("pointermove", (e) => showTip(e, [`Gear ${p.label}: ${p.z[0]}:${p.z[1]} teeth`, `ratio ${p.ratio} (target ${p.target})`, `face ${p.face_mm} mm, Ø ${p.d_mm[0]} / ${p.d_mm[1]} mm`]));
+      r.addEventListener("pointerleave", hideTip);
+    }
+    txt(svg, x + w / 2, yIn - p.d_mm[0] * sc / 2 - 5, p.label, { "text-anchor": "middle" });
+    x += w + GB.gap_mm * sc;
+    if (i % 2 === 1 && i < pairs.length - 1) { el("rect", { x, y: yOut - 14, width: (GB.selector_mm - GB.gap_mm) * sc, height: 28, rx: 2, fill: css("--text-secondary"), opacity: 0.35 }, svg); x += GB.selector_mm * sc; }
+  });
+  for (const [y, s] of [[yIn, "input"], [yOut, "output"]]) { el("line", { x1: 60, x2: x + 6, y1: y, y2: y, stroke: css("--text-primary"), "stroke-dasharray": "8 3 2 3", "stroke-width": 1 }, svg); txt(svg, 56, y + 4, s, { "text-anchor": "end" }); }
+  txt(svg, 70, H - 6, `${Math.round(len)} mm cluster, grey blocks are gear selectors`);
+}
+
+function fmtLap(s) { const m = Math.floor(s / 60); return `${m}:${(s - 60 * m).toFixed(1).padStart(4, "0")}`; }
+function hex(h) { const v = h.replace("#", ""); return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16)); }
+function mix(a, b, f) { return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * f)).join(",")})`; }
+
+(async () => {
+  const data = window.BRAKELAB_DATA || (await (await fetch("data.json")).json());
+  render(data);
+})();
+</script>
+</body>
+</html>
