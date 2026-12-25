@@ -905,3 +905,107 @@ def plot_hil_faults(cases, path: Path) -> None:
     fig.tight_layout(rect=(0, 0, 1, 0.96))
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
+
+
+def _gear_outline(z: int, module: float, cx: float, cy: float, phase: float = 0.0):
+    from brakelab.gearbox_design import gear_profile
+
+    pts = gear_profile(z, module, cx, cy, phase)
+    return np.array([*pts, pts[0]])
+
+
+def plot_gearbox_layout(design, path: Path) -> None:
+    fig = plt.figure(figsize=(13, 6.2))
+    gs = fig.add_gridspec(1, 2, width_ratios=[1.7, 1])
+    ax = fig.add_subplot(gs[0])
+    a = design.centre_distance
+    rules = design.rules
+    x = 0.0
+    colors = plt.cm.viridis(np.linspace(0.1, 0.85, len(design.pairs)))
+    for i, (p, c) in enumerate(zip(design.pairs, colors, strict=True)):
+        for yc, d in ((a, p.d_driver), (0.0, p.d_driven)):
+            ax.add_patch(
+                plt.Rectangle(
+                    (x, yc - d / 2), p.face, d, facecolor=c, edgecolor="k", lw=0.6, alpha=0.75
+                )
+            )
+        ax.text(x + p.face / 2, a + p.d_driver / 2 + 6, p.label, ha="center", fontsize=9)
+        ax.text(
+            x + p.face / 2,
+            -p.d_driven / 2 - 9,
+            f"{p.z_driver}:{p.z_driven}",
+            ha="center",
+            fontsize=7,
+            rotation=90,
+            va="top",
+        )
+        x += p.face + rules.gap
+        if i % 2 == 1 and i < len(design.pairs) - 1:
+            ax.add_patch(
+                plt.Rectangle(
+                    (x, -18),
+                    rules.selector - rules.gap,
+                    36,
+                    facecolor="#cccccc",
+                    edgecolor="k",
+                    lw=0.5,
+                    hatch="///",
+                )
+            )
+            x += rules.selector - rules.gap + rules.gap
+    length = x - rules.gap
+    for yc, name in (
+        (a, "input shaft (from clutch)"),
+        (0.0, "output shaft (to drop gear and bevel)"),
+    ):
+        ax.plot([-25, length + 25], [yc, yc], color="k", lw=1, ls="-.")
+        ax.text(-28, yc, name, ha="right", va="center", fontsize=8)
+    ax.annotate(
+        "",
+        xy=(length + 15, a),
+        xytext=(length + 15, 0),
+        arrowprops={"arrowstyle": "<->", "lw": 0.8},
+    )
+    ax.text(length + 18, a / 2, f"{a:.0f} mm", va="center", fontsize=8)
+    ax.set_xlim(-160, length + 50)
+    ax.set_ylim(-max(p.d_driven for p in design.pairs) / 2 - 45, a + 80)
+    ax.set_aspect("equal")
+    ax.set_xlabel("Axial position (mm)")
+    ax.set_yticks([])
+    ax.set_title(
+        f"Side section: 8 gear pairs, module {design.module:g} mm, "
+        f"cluster {design.cluster_length:.0f} mm long (grey: selectors)",
+        fontsize=10,
+    )
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+
+    ax2 = fig.add_subplot(gs[1])
+    p1 = design.pairs[0]
+    m = design.module
+    # Phase the gears so a driver tooth sits in a driven gap at the mesh point.
+    ph1 = -np.pi / 2 - 0.4 * 2 * np.pi / p1.z_driver
+    ph2 = np.pi / 2 - 0.9 * 2 * np.pi / p1.z_driven
+    ax2.plot(*_gear_outline(p1.z_driver, m, 0, a, ph1).T, color=colors[0], lw=1)
+    ax2.plot(*_gear_outline(p1.z_driven, m, 0, 0, ph2).T, color=colors[0], lw=1)
+    p8 = design.pairs[-1]
+    for yc, d in ((a, p8.d_driver), (0.0, p8.d_driven)):
+        ax2.add_patch(plt.Circle((0, yc), d / 2, fill=False, ls="--", color=colors[-1], lw=1))
+    for yc in (a, 0):
+        ax2.plot(0, yc, "k+", ms=10)
+    ax2.text(0, a + p1.d_driver / 2 + 12, f"1st: {p1.z_driver} teeth", ha="center", fontsize=8)
+    ax2.text(0, -p1.d_driven / 2 - 18, f"1st: {p1.z_driven} teeth", ha="center", fontsize=8)
+    ax2.text(
+        p8.d_driven / 2 + 4, 0, "8th pitch\ncircles", fontsize=7, color=colors[-1], va="center"
+    )
+    ax2.set_aspect("equal")
+    ax2.axis("off")
+    ax2.set_title("End view: 1st gear pair (teeth) and 8th (dashed)", fontsize=10)
+    fig.suptitle(
+        f"Race gearbox layout from the phase 4 ratios at {design.input_torque:.0f} N·m input "
+        f"(engine + MGU-K)",
+        y=0.98,
+    )
+    fig.tight_layout()
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)

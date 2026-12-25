@@ -91,6 +91,10 @@ def main(argv: list[str] | None = None) -> None:
     bw.add_argument("--out", type=Path, default=Path("docs/figures"))
     hi = sub.add_parser("hil", help="C brake-by-wire controller in the loop over CAN.")
     hi.add_argument("--out", type=Path, default=Path("docs/figures"))
+    gb = sub.add_parser("gearbox", help="Gear tooth counts, sizing and layout drawing.")
+    gb.add_argument("--out", type=Path, default=Path("docs/figures"))
+    db = sub.add_parser("dashboard", help="Export the data for the web dashboard.")
+    db.add_argument("--out", type=Path, default=Path("docs/dashboard/data.json"))
     hl = sub.add_parser("health", help="Gearbox health monitoring on synthetic bench data.")
     hl.add_argument("--out", type=Path, default=Path("docs/figures"))
     bx = sub.add_parser("bathurst", help="Lap of Mount Panorama with elevation, two cars.")
@@ -102,7 +106,7 @@ def main(argv: list[str] | None = None) -> None:
     cr.add_argument("--driver", default=None, help="Three-letter code, e.g. LEC.")
     cr.add_argument("--out", type=Path, default=Path("docs/figures"))
     args = parser.parse_args(argv)
-    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out.parent if args.out.suffix else args.out).mkdir(parents=True, exist_ok=True)
 
     if args.cmd == "compare":
         rows, traces = run_comparison(args.speed, car=CARS[args.car])
@@ -134,9 +138,14 @@ def main(argv: list[str] | None = None) -> None:
         _health(args.out)
     elif args.cmd == "hil":
         _hil(args.out)
+    elif args.cmd == "gearbox":
+        _gearbox(args.out)
+    elif args.cmd == "dashboard":
+        _dashboard(args.out)
     elif args.cmd == "correlate":
         _correlate(args)
-    print(f"\nFigures written to {args.out}/")
+    if args.cmd != "dashboard":
+        print(f"\nFigures written to {args.out}/")
 
 
 def _balance(out: Path) -> None:
@@ -309,6 +318,37 @@ def _drivetrain(out: Path) -> None:
     plot_split_grip(split, out / "split_grip_launch.png")
 
 
+def _gearbox(out: Path) -> None:
+    from brakelab.gearbox_design import design_gearbox_layout, export_dxf
+    from brakelab.plotting import plot_gearbox_layout
+    from brakelab.powertrain import RACE_ENGINE, RACE_GEARBOX, RACE_MGUK
+
+    d = design_gearbox_layout(RACE_GEARBOX, RACE_ENGINE, RACE_MGUK)
+    print(
+        f"Race gearbox at {d.input_torque:.0f} N*m input: module {d.module:g} mm, centre "
+        f"distance {d.centre_distance:.0f} mm, cluster {d.cluster_length:.0f} mm long, gears "
+        f"{d.gear_mass:.1f} kg, worst ratio error {100 * d.max_ratio_error:.2f}%; final drive "
+        f"{d.drop.z_driver}:{d.drop.z_driven} drop and {d.bevel_pinion}:{d.bevel_crown} bevel "
+        f"= {d.final_ratio:.3f} (target {d.final_target})"
+    )
+    print()
+    print(d.table())
+    out.mkdir(parents=True, exist_ok=True)
+    plot_gearbox_layout(d, out / "gearbox_layout.png")
+    export_dxf(d, out / "gearbox_profiles.dxf")
+
+
+def _dashboard(path: Path) -> None:
+    from brakelab.dashboard import write
+
+    data = write(path)
+    print(
+        f"Dashboard data written to {path} ({path.stat().st_size / 1024:.0f} kB): Bathurst "
+        f"{data['laps']['bathurst']['lap_time_s']:.1f} s, open docs/dashboard/index.html "
+        f"through a local server (python -m http.server -d docs/dashboard)"
+    )
+
+
 def _hil(out: Path) -> None:
     from brakelab.plotting import plot_hil_back_to_back, plot_hil_faults
     from brakelab.scenarios_hil import back_to_back, fault_cases
@@ -386,7 +426,7 @@ def _health(out: Path) -> None:
     print("|---|---:|---:|---|")
     rtf = [run_to_failure(tr, kind) for kind in FAULTS]
     for r in rtf:
-        lap = "-" if r.detected_lap is None else str(r.detected_lap)
+        lap = "-" if r.detected_lap is None else str(r.detected_lap + 1)  # laps numbered from 1
         sev = "-" if r.detected_severity is None else f"{r.detected_severity:.2f}"
         gear = str(r.detected_gear) if r.detected_gear else "all gears"
         print(f"| {r.fault} | {lap} | {sev} | {gear} |")

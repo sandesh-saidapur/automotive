@@ -8,7 +8,7 @@ brakes, electric regeneration, the gearbox, clutch, drive shafts and differentia
 question it builds towards is the one race and road engineers face in every braking
 zone: how do you recover the most energy and downshift fast while keeping the car stable?
 
-This repository is at **phase 7**:
+This repository is at **phase 8**, the last planned phase:
 
 - **Phase 1:** a quarter-car emergency-stop model with a Pacejka tyre and three ABS
   strategies, compared on four road surfaces.
@@ -29,6 +29,8 @@ This repository is at **phase 7**:
 - **Phase 6:** gearbox health monitoring with machine learning on synthetic test-bench data.
 - **Phase 7:** the brake-by-wire controller in C, run in the loop over CAN with fault
   injection, static analysis and an ISO 26262 style safety concept.
+- **Phase 8:** an interactive [dashboard](docs/dashboard/index.html), a gearbox layout
+  designed from the ratios, and a [technical write-up](docs/writeup.md).
 
 ![Braking distance against brake balance](docs/figures/balance_sweep.png)
 
@@ -507,10 +509,10 @@ gear pair is diluted in a lap-wide rate.
 
 | Fault | Alarm on lap | Severity then | Gear named |
 |---|---:|---:|---|
-| Cracked tooth | 16 of 30 | 0.30 | 4 (correct) |
-| Wear | 6 | 0.04 | all gears |
-| Bearing | 18 | 0.39 | all gears |
-| Cooling | 6 | 0.04 | all gears |
+| Cracked tooth | 17 of 30 | 0.30 | 4 (correct) |
+| Wear | 7 | 0.04 | all gears |
+| Bearing | 19 | 0.39 | all gears |
+| Cooling | 7 | 0.04 | all gears |
 
 For the crack, the alarms concentrate in 4th gear, so the monitor says where to look
 before the gearbox comes apart.
@@ -581,6 +583,65 @@ mechanisms on and then off.
 - **The caliper fault is the hardest to see**, because the controller's own regen trimming
   covers part of the lost force. It is caught after 47 ms, inside the 50 ms budget but
   without much margin. A pressure sensor on the caliper would catch it sooner.
+
+## Phase 8 results: dashboard, gearbox layout and write-up
+
+Run with `brakelab gearbox` and `brakelab dashboard`.
+
+### An interactive dashboard
+
+[`docs/dashboard/index.html`](docs/dashboard/index.html) puts the project on one page:
+a lap replay of Bathurst or the test circuit (track map coloured by speed, speed, gear,
+the braking split between front friction, rear friction, engine braking and regen, and
+elevation), the C controller under each CAN fault, the gearbox layout and the
+run-to-failure health monitor. It is a static page that reads `data.json`, written by
+`brakelab dashboard`, so it runs on GitHub Pages with no server.
+
+To publish it: in the repository's **Settings, Pages**, deploy from the `main` branch and
+the `/docs` folder. The dashboard is then at
+`https://sandesh-saidapur.github.io/automotive/dashboard/`. To view it locally, run
+`python -m http.server -d docs/dashboard` and open `http://localhost:8000`.
+
+### From ratios to gears
+
+![Gearbox layout](docs/figures/gearbox_layout.png)
+
+A race gearbox has two shafts, and every gear pair sits between the same two, so every
+pair shares one centre distance. With one module (tooth size), the tooth counts of each
+pair must add up to nearly the same number. Profile shift takes up one tooth either way.
+`gearbox_design.py` searches module and tooth sum, picks the tooth counts closest to each
+ratio, and sizes every face width so that tooth root bending (Lewis) and surface contact
+(Hertz, ISO 6336 style factors) stay under race gear steel limits. It then keeps the most
+compact design.
+
+The design load is 807 N·m into the gearbox (engine plus MGU-K peak):
+
+| Gear | Teeth | Ratio (target) | Error | Face | Bending | Contact |
+|---|---|---|---:|---:|---:|---:|
+| 1 | 14:51 | 3.643 (3.64) | +0.08% | 20.9 mm | 1370 MPa | 2500 MPa |
+| 2 | 16:49 | 3.062 (3.04) | +0.74% | 16.7 mm | 1400 MPa | 2493 MPa |
+| 3 | 18:46 | 2.556 (2.54) | +0.61% | 14.2 mm | 1400 MPa | 2460 MPa |
+| 4 | 20:43 | 2.150 (2.13) | +0.94% | 12.3 mm | 1400 MPa | 2444 MPa |
+| 5 | 23:41 | 1.783 (1.78) | +0.15% | 10.3 mm | 1400 MPa | 2396 MPa |
+| 6 | 26:39 | 1.500 (1.49) | +0.67% | 8.8 mm | 1400 MPa | 2370 MPa |
+| 7 | 29:36 | 1.241 (1.24) | +0.11% | 7.7 mm | 1400 MPa | 2369 MPa |
+| 8 | 31:32 | 1.032 (1.04) | -0.74% | 7.1 mm | 1400 MPa | 2413 MPa |
+| drop | 20:28 | 1.400 (1.40) | +0.00% | 26.5 mm | 1252 MPa | 2500 MPa |
+
+- **Module 4 mm and a 128 mm centre distance, with every ratio within 1%.** The cluster is
+  182 mm long, including three gear selectors.
+- **First gear sets the size.** Its 14-tooth pinion carries the full input torque on the
+  smallest diameter, so it needs a 20.9 mm face. Eighth gear needs only 7.1 mm. A
+  smaller centre distance would need wider gears than the 22 mm limit allows.
+- **The final drive is a drop gear and a bevel.** The search picks both together: 20:28
+  and 9:36 give exactly 5.6.
+- **The gear profiles export to DXF** (`docs/figures/gearbox_profiles.dxf`, one layer per
+  pair), so they open in any CAD package. The teeth are simplified, not true involutes.
+
+### Write-up
+
+[`docs/writeup.md`](docs/writeup.md) tells the story of the whole project in a few pages:
+the question, what each phase found, and what comes next.
 
 ## How the model works
 
@@ -703,7 +764,9 @@ follows its blending law, that it matches the Python reference within 5%, that e
 communication fault reaches SAFE within 25 ms and the caliper fault within 60 ms, and
 that without the safety mechanisms stale data over-brakes the rear. The C unit tests
 (`make -C firmware test`) cover the CRC, scaling, counters, timeouts, latching and
-plausibility check.
+plausibility check. Phase 8 checks the tooth-count picker, that face widths meet both
+stress limits, that every pair shares one centre distance, that stronger steel gives a
+smaller gearbox, the DXF export, and that the dashboard data has every field the page reads.
 
 ## Quick start
 
@@ -724,6 +787,8 @@ brakelab bbw                             # phase 5: brake-by-wire and energy rec
 brakelab health                          # phase 6: gearbox health monitoring (ML)
 make -C firmware all                     # phase 7: C unit tests, library, MISRA checks
 brakelab hil                             # phase 7: C controller in the loop over CAN
+brakelab gearbox                         # phase 8: gear tooth counts, sizing, layout, DXF
+brakelab dashboard                       # phase 8: data for docs/dashboard/index.html
 brakelab correlate --event Monza         # phase 4: against real telemetry (needs fastf1)
 pytest                                   # run the checks
 ```
@@ -751,7 +816,7 @@ print(f"{result.stopping_distance:.1f} m")
 | 6 | Gearbox health monitoring: synthetic test-bench data (vibration, oil temperature) with injected faults, load-normalised anomaly detector, fault classifier, run-to-failure | Done |
 | 7 | Brake-by-wire controller in C, in the loop over CAN with E2E protection, timeouts and plausibility checks, fault injection, unit tests, MISRA checks, ISO 26262 safety concept | Done |
 | 7b | The same firmware on a real microcontroller (for example an STM32 with CAN), talking to the simulation through a USB-CAN adapter | Optional |
-| 8 | Showcase: live web dashboard, gearbox CAD layout, technical write-up | Next |
+| 8 | Interactive web dashboard, gearbox layout design (tooth counts, gear sizing, DXF), technical write-up | Done |
 
 Side quest that fits any time now: **an online tyre friction estimator** (recursive least squares
 or a small neural network on slip and deceleration signals) so the slip controller finds
@@ -786,12 +851,16 @@ src/brakelab/
   scenarios_health.py  Severity sweep, classification, run to failure (phase 6)
   hil.py          CAN codec, ctypes wrapper, virtual bus, fault injectors, SIL loop (phase 7)
   scenarios_hil.py  Back-to-back and fault-injection studies (phase 7)
+  gearbox_design.py  Tooth counts, gear sizing, layout search, DXF export (phase 8)
+  dashboard.py    Data export for the web dashboard (phase 8)
   plotting.py     Figures
-  cli.py          `brakelab compare | balance | thermal | corner | drivetrain | lap | bathurst | bbw | health | hil | correlate`
+  cli.py          `brakelab compare | balance | thermal | corner | drivetrain | lap | bathurst | bbw | health | hil | gearbox | dashboard | correlate`
 firmware/         C99 brake-by-wire controller, CAN codec, unit tests, Makefile (phase 7)
 tests/            Physics and controller checks
 docs/figures/     Generated plots
 docs/safety_concept.md  ISO 26262 style functional safety concept (phase 7)
+docs/dashboard/   Interactive dashboard (static page plus data.json) (phase 8)
+docs/writeup.md   Technical write-up of the whole project (phase 8)
 ```
 
 ## Limitations (for now)
@@ -816,6 +885,9 @@ docs/safety_concept.md  ISO 26262 style functional safety concept (phase 7)
 - Phase 7 is software in the loop on a PC. The firmware has not run on a microcontroller
   yet, so interrupt timing and a real CAN controller are untested, and the actuators
   are first-order models.
+- The gearbox design sizes gears for peak torque with short-life race limits and
+  simplified tooth shapes. Shafts, bearings, the casing and fatigue over a duty cycle are
+  not designed yet.
 - Tyre, brake and car parameters are representative, not any manufacturer's data.
 
 ## License
