@@ -424,6 +424,91 @@ the gear change, which the controller estimates from gear and speed but can't me
 The forward error at the very start of braking is the caliper building pressure, which
 is the safe direction.
 
+## Phase 6 results: gearbox health monitoring with machine learning
+
+Run with `brakelab health`.
+
+Transmission test benches log hours of vibration and oil temperature data. The job is to
+spot damage early, before a gearbox fails on the bench or in a race. Phase 6 builds that
+pipeline on synthetic data:
+
+1. **A simulated test bench** (`bench.py`) replays the race car's lap from phase 4 (engine
+   speed, gear and torque) and synthesises a casing accelerometer at 51.2 kHz plus the oil
+   temperature, every 0.25 s. The gear-mesh tone of the engaged gear grows with torque,
+   the oil follows a lumped thermal model, and background noise sits on top.
+2. **Four faults** at any severity: a **cracked tooth** on the 4th-gear pinion (visible
+   only in 4th gear), **tooth wear** on every gear, an **outer-race defect** on the input
+   bearing, and a **partly blocked oil cooler**.
+3. **Features** (`health.py`): the classic gear and bearing indicators. They are RMS,
+   kurtosis, crest factor, mesh amplitude, mesh harmonics, sideband energy at
+   mesh ± shaft speed, the envelope spectrum at the bearing's ball-pass frequency, the
+   noise floor, and the oil temperature minus what a healthy thermal twin predicts.
+4. **An anomaly detector trained on healthy data only.** Features swing much more with
+   load and speed than with early damage, so a linear model of each feature against speed,
+   torque and gear is fitted on healthy runs first. The detector then scores the residuals
+   with a Mahalanobis distance. The alarm threshold is set for a 0.5% false-alarm rate on
+   a separate healthy run, and a new healthy run gives 0.4%.
+5. **A fault classifier** (random forest on the normalised residuals) to say *which*
+   fault it is.
+
+![Fault signatures](docs/figures/health_signatures.png)
+
+The crack barely shows in the raw signal, but it puts sidebands around the mesh tone. The
+bearing defect rings the 9 kHz casing resonance at the ball-pass frequency, which the
+envelope spectrum picks out.
+
+### Detection against severity
+
+![Detection](docs/figures/health_detection.png)
+
+| Fault | Severity 0.1 | 0.2 | 0.3 | 0.5 | 0.8 |
+|---|---:|---:|---:|---:|---:|
+| Cracked tooth | 0.52 / 0.69 | 0.66 / 0.77 | 0.88 / 0.87 | 0.98 / 0.96 | 1.00 / 0.99 |
+| Wear | 0.94 / 0.76 | 0.98 / 0.83 | 1.00 / 0.90 | 1.00 / 0.96 | 1.00 / 0.99 |
+| Bearing | 0.48 / 0.50 | 0.60 / 0.58 | 0.75 / 0.68 | 0.96 / 0.87 | 1.00 / 0.96 |
+| Cooling | 0.93 / 0.74 | 0.98 / 0.75 | 0.99 / 0.76 | 0.98 / 0.76 | 0.99 / 0.77 |
+
+The table gives ROC AUC for the load-normalised detector / an isolation forest on the
+raw features.
+
+- **Normalising for operating condition is what makes it work.** The normalised
+  detector beats the raw isolation forest on wear, the bearing and above all the cooling
+  fault. A hot gearbox looks normal to the raw model, because hot oil is normal at high
+  load.
+- **The one exception is an early crack,** where the isolation forest does better at
+  severity 0.1 to 0.2. The crack only shows in about 6% of the snapshots (4th gear), and
+  its spiky signature isn't Gaussian. Combining both detectors, or a per-gear model,
+  is the obvious next step.
+
+### Which fault is it?
+
+![Classifier](docs/figures/health_classifier.png)
+
+Trained at severities 0.4 and 0.8, and tested at 0.3 and 0.6 on new runs, the classifier
+is **90% accurate**. It is weakest on the crack (63% recall, mostly confused with
+healthy at low severity) and best on the cooling fault and wear (94% and 92%). The oil
+temperature residual is its most useful feature, because it separates the faults that
+add heat (wear, cooling) from those that don't.
+
+### Run to failure
+
+![Run to failure](docs/figures/health_run_to_failure.png)
+
+Each fault grows from nothing to severity 1 over 30 bench laps, slowly at first and then
+faster. The alarm fires when some gear has more than 15% of its snapshots over the
+threshold on two laps running. Checking gear by gear matters, because a fault on one
+gear pair is diluted in a lap-wide rate.
+
+| Fault | Alarm on lap | Severity then | Gear named |
+|---|---:|---:|---|
+| Cracked tooth | 16 of 30 | 0.30 | 4 (correct) |
+| Wear | 6 | 0.04 | all gears |
+| Bearing | 18 | 0.39 | all gears |
+| Cooling | 6 | 0.04 | all gears |
+
+For the crack, the alarms concentrate in 4th gear, so the monitor says where to look
+before the gearbox comes apart.
+
 ## How the model works
 
 **Tyre.** The Pacejka Magic Formula gives the friction coefficient as a function of
@@ -536,7 +621,10 @@ Phase 5 checks that regen respects its torque and power limits, that every braki
 sample adds up, that brake-by-wire holds the balance and keeps the rears within grip
 while a conventional system gets worse with more regen, that the per-lap harvest limit
 is enforced, that more regen means colder rear discs, and that regen trimming cancels
-caliper lag.
+caliper lag. Phase 6 checks the bench data and oil temperatures, that a crack is only
+labelled where it can be seen, that the sideband and envelope features respond to their
+faults, the false-alarm rate, that detection improves with severity, that crack alarms
+point to 4th gear, and that the classifier works on unseen severities.
 
 ## Quick start
 
@@ -554,6 +642,7 @@ brakelab drivetrain                      # phase 3: acceleration, shifts, diffs
 brakelab lap                             # phase 4: lap time, gearing, engine braking
 brakelab bathurst                        # phase 4b: Mount Panorama with elevation
 brakelab bbw                             # phase 5: brake-by-wire and energy recovery
+brakelab health                          # phase 6: gearbox health monitoring (ML)
 brakelab correlate --event Monza         # phase 4: against real telemetry (needs fastf1)
 pytest                                   # run the checks
 ```
@@ -578,8 +667,8 @@ print(f"{result.stopping_distance:.1f} m")
 | 4 | Lap-time simulator, downshifts and engine braking, gear ratio optimisation, shift-time cost per lap, FastF1 correlation tool | Done |
 | 4b | Elevation in the lap sim (gradient, crests and dips), Mount Panorama, Bathurst | Done |
 | 5 | Brake-by-wire and energy recovery: blend regeneration, friction and engine braking under power and energy limits while keeping brake balance stable; caliper and motor transients; rear disc temperature | Done |
-| 6 | Gearbox health monitoring: synthetic test-bench data (speed, torque, oil temperature) with injected faults and an ML anomaly detector | Next |
-| 7 | Hardware in the loop: controller in C on a microcontroller, talking to the simulation over CAN; unit tests, MISRA-style checks, ISO 26262 safety concept | |
+| 6 | Gearbox health monitoring: synthetic test-bench data (vibration, oil temperature) with injected faults, load-normalised anomaly detector, fault classifier, run-to-failure | Done |
+| 7 | Hardware in the loop: controller in C on a microcontroller, talking to the simulation over CAN; unit tests, MISRA-style checks, ISO 26262 safety concept | Next |
 | 8 | Showcase: live web dashboard, gearbox CAD layout, optional small test rig, technical write-up | |
 
 Side quest that fits any time now: **an online tyre friction estimator** (recursive least squares
@@ -610,8 +699,11 @@ src/brakelab/
   scenarios_bathurst.py  Bathurst lap, climb and descent split (phase 4b)
   bbw.py          Rear brake-by-wire, regen limits, transients, disc heat (phase 5)
   scenarios_bbw.py  Recovery rules x brake systems, transient and disc studies (phase 5)
+  bench.py        Synthetic gearbox test bench with injected faults (phase 6)
+  health.py       Features, load-normalised anomaly detector, classifier (phase 6)
+  scenarios_health.py  Severity sweep, classification, run to failure (phase 6)
   plotting.py     Figures
-  cli.py          `brakelab compare | balance | thermal | corner | drivetrain | lap | bathurst | bbw | correlate`
+  cli.py          `brakelab compare | balance | thermal | corner | drivetrain | lap | bathurst | bbw | health | correlate`
 tests/            Physics and controller checks
 docs/figures/     Generated plots
 ```
@@ -632,6 +724,9 @@ docs/figures/     Generated plots
   not yet change the lap (no deployment, no state of charge, no part-throttle harvesting).
 - Track camber and banking are not modelled yet, and Bathurst has plenty of both
   (The Dipper and Forrest's Elbow in particular). Real-track corner radii are estimates.
+- The phase 6 bench data is synthetic: real gearboxes have more vibration sources,
+  transfer paths and sensor quirks. The pipeline (features, normalisation, detector,
+  classifier) is what carries over to real data.
 - Tyre, brake and car parameters are representative, not any manufacturer's data.
 
 ## License

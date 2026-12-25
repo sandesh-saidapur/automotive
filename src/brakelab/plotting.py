@@ -649,3 +649,172 @@ def plot_rear_disc(traces: dict, path: Path) -> None:
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+FAULT_COLORS = {
+    "healthy": "#7f7f7f",
+    "tooth_crack": "#d62728",
+    "wear": "#e07b39",
+    "bearing": "#2a6fdb",
+    "cooling": "#2ca02c",
+}
+
+
+def plot_fault_signatures(healthy, crack, bearing, i: int, path: Path) -> None:
+    """What the faults look like: mesh sidebands for the crack, envelope peaks for the bearing."""
+    from brakelab.health import snapshot_spectra
+
+    h, c, b = (snapshot_spectra(r, i) for r in (healthy, crack, bearing))
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+    t = np.arange(healthy.vibration.shape[1]) / healthy.config.fs * 1000
+    axes[0].plot(
+        t,
+        crack.vibration[i],
+        color=FAULT_COLORS["tooth_crack"],
+        lw=0.6,
+        label="cracked 4th-gear tooth",
+    )
+    axes[0].plot(
+        t, healthy.vibration[i], color=FAULT_COLORS["healthy"], lw=0.6, alpha=0.8, label="healthy"
+    )
+    axes[0].set_xlim(0, 15)
+    axes[0].set_xlabel("Time (ms)")
+    axes[0].set_ylabel("Acceleration (g)")
+    axes[0].set_title("Raw vibration in 4th gear")
+    axes[0].legend(frameon=False, fontsize=8, loc="upper right")
+
+    fm, fs_ = float(h["f_mesh"]), float(h["f_shaft"])
+    band = (h["freqs"] > fm - 6 * fs_) & (h["freqs"] < fm + 6 * fs_)
+    axes[1].plot(
+        h["freqs"][band] / 1000, h["spectrum"][band], color=FAULT_COLORS["healthy"], label="healthy"
+    )
+    axes[1].plot(
+        c["freqs"][band] / 1000,
+        c["spectrum"][band],
+        color=FAULT_COLORS["tooth_crack"],
+        label="cracked tooth",
+        alpha=0.85,
+    )
+    for k in (-3, -2, -1, 1, 2, 3):
+        axes[1].axvline((fm + k * fs_) / 1000, color="k", lw=0.5, ls=":")
+    axes[1].set_yscale("log")
+    axes[1].set_xlabel("Frequency (kHz)")
+    axes[1].set_ylabel("Amplitude (g)")
+    axes[1].set_title("Spectrum around the mesh tone:\nsidebands at mesh ± shaft speed")
+    axes[1].legend(frameon=False, fontsize=8)
+
+    bp = float(h["bpfo"])
+    band = h["freqs"] < 5 * bp
+    axes[2].plot(
+        h["freqs"][band], h["envelope"][band], color=FAULT_COLORS["healthy"], label="healthy"
+    )
+    axes[2].plot(
+        b["freqs"][band],
+        b["envelope"][band],
+        color=FAULT_COLORS["bearing"],
+        label="outer-race defect",
+        alpha=0.85,
+    )
+    for k in (1, 2, 3, 4):
+        axes[2].axvline(k * bp, color="k", lw=0.5, ls=":")
+    axes[2].set_xlabel("Frequency (Hz)")
+    axes[2].set_ylabel("Envelope amplitude (g)")
+    axes[2].set_title(
+        "Envelope spectrum around the 9 kHz resonance:\npeaks at the ball-pass frequency"
+    )
+    axes[2].legend(frameon=False, fontsize=8)
+    for ax in axes:
+        ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_detection(points, path: Path) -> None:
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    for kind in dict.fromkeys(p.fault for p in points):
+        pts = [p for p in points if p.fault == kind]
+        sev = [p.severity for p in pts]
+        ax.plot(
+            sev,
+            [p.auc for p in pts],
+            "o-",
+            color=FAULT_COLORS[kind],
+            label=f"{kind.replace('_', ' ')}",
+        )
+        ax.plot(
+            sev, [p.baseline_auc for p in pts], "o--", color=FAULT_COLORS[kind], alpha=0.45, lw=1
+        )
+    ax.plot([], [], "k-", label="load-normalised Mahalanobis")
+    ax.plot([], [], "k--", alpha=0.45, label="isolation forest on raw features")
+    ax.set_xlabel("Fault severity")
+    ax.set_ylabel("Detection ROC AUC")
+    ax.set_ylim(0.45, 1.02)
+    ax.set_title("Detecting faults trained on healthy data only")
+    ax.legend(frameon=False, fontsize=8, ncol=2, loc="lower right")
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_classifier(result, path: Path) -> None:
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.6), gridspec_kw={"width_ratios": [1.1, 1]})
+    cm = result.confusion / np.maximum(result.confusion.sum(axis=1, keepdims=True), 1)
+    ax1.imshow(cm, cmap="Blues", vmin=0, vmax=1)
+    labels = [lab.replace("_", " ") for lab in result.labels]
+    ax1.set_xticks(range(len(labels)), labels, rotation=30, ha="right")
+    ax1.set_yticks(range(len(labels)), labels)
+    for i in range(len(labels)):
+        for j in range(len(labels)):
+            ax1.text(
+                j,
+                i,
+                f"{100 * cm[i, j]:.0f}",
+                ha="center",
+                va="center",
+                color="white" if cm[i, j] > 0.6 else "black",
+                fontsize=9,
+            )
+    ax1.set_xlabel("Predicted")
+    ax1.set_ylabel("True")
+    ax1.set_title(f"Fault classifier on unseen severities: {100 * result.accuracy:.0f}% accurate")
+    imp = sorted(result.importance.items(), key=lambda kv: kv[1])[-9:]
+    ax2.barh([k for k, _ in imp], [v for _, v in imp], color="#2a6fdb")
+    ax2.set_xlabel("Random forest feature importance")
+    ax2.set_title("What the classifier relies on")
+    ax2.grid(alpha=0.3, axis="x")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_run_to_failure(results, path: Path) -> None:
+    fig, axes = plt.subplots(1, len(results), figsize=(4 * len(results), 3.8), sharey=True)
+    for ax, r in zip(np.atleast_1d(axes), results, strict=True):
+        laps = np.arange(len(r.severity))
+        ax.plot(laps, r.severity, color="k", lw=1, ls="--", label="damage (severity)")
+        ax.plot(
+            laps,
+            r.worst_gear_alarms,
+            color=FAULT_COLORS[r.fault],
+            lw=1.8,
+            label="alarm share (worst gear)",
+        )
+        ax.axhline(r.lap_threshold, color="#9a9a9a", lw=0.8, ls=":")
+        if r.detected_lap is not None:
+            ax.axvline(r.detected_lap, color=FAULT_COLORS[r.fault], lw=0.8)
+            where = f", gear {r.detected_gear}" if r.detected_gear else ""
+            ax.set_title(
+                f"{r.fault.replace('_', ' ')}: lap {r.detected_lap}{where}\n"
+                f"at severity {r.detected_severity:.2f}",
+                fontsize=10,
+            )
+        ax.set_xlabel("Lap on the bench")
+        ax.grid(alpha=0.3)
+    np.atleast_1d(axes)[0].set_ylabel("Severity / alarm share")
+    np.atleast_1d(axes)[0].legend(frameon=False, fontsize=7, loc="upper left")
+    fig.suptitle("Run to failure: when the monitor raises the alarm", y=1.02)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
