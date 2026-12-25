@@ -89,6 +89,8 @@ def main(argv: list[str] | None = None) -> None:
 
     bw = sub.add_parser("bbw", help="Brake-by-wire, regen limits, rear disc temperature.")
     bw.add_argument("--out", type=Path, default=Path("docs/figures"))
+    hi = sub.add_parser("hil", help="C brake-by-wire controller in the loop over CAN.")
+    hi.add_argument("--out", type=Path, default=Path("docs/figures"))
     hl = sub.add_parser("health", help="Gearbox health monitoring on synthetic bench data.")
     hl.add_argument("--out", type=Path, default=Path("docs/figures"))
     bx = sub.add_parser("bathurst", help="Lap of Mount Panorama with elevation, two cars.")
@@ -130,6 +132,8 @@ def main(argv: list[str] | None = None) -> None:
         _bbw(args.out)
     elif args.cmd == "health":
         _health(args.out)
+    elif args.cmd == "hil":
+        _hil(args.out)
     elif args.cmd == "correlate":
         _correlate(args)
     print(f"\nFigures written to {args.out}/")
@@ -303,6 +307,37 @@ def _drivetrain(out: Path) -> None:
     for name, r in split.items():
         print(f"| {name} | {r.t[-1]:.1f} | {r.mean_yaw_moment():.0f} |")
     plot_split_grip(split, out / "split_grip_launch.png")
+
+
+def _hil(out: Path) -> None:
+    from brakelab.plotting import plot_hil_back_to_back, plot_hil_faults
+    from brakelab.scenarios_hil import back_to_back, fault_cases
+
+    b2b = back_to_back()
+    print(
+        f"Back-to-back, C controller over CAN vs Python reference: max difference "
+        f"{b2b.max_regen_diff:.0f} N regen, {b2b.max_caliper_diff:.0f} N caliper "
+        f"({100 * max(b2b.max_regen_diff, b2b.max_caliper_diff) / b2b.peak_rear:.1f}% of peak "
+        f"rear force); peak rearward balance error {b2b.c.peak_rearward:.2f} pp "
+        f"(reference {b2b.python.peak_rearward:.2f} pp)"
+    )
+    plot_hil_back_to_back(b2b, out / "hil_back_to_back.png")
+    cases = fault_cases()
+    print()
+    print(
+        "| Fault | Detected (DEGRADED) | SAFE | Rearward peak, safety on / off | "
+        "Forward peak, on / off |"
+    )
+    print("|---|---:|---:|---:|---:|")
+    for c in cases:
+        deg = "-" if c.degraded_after_ms is None else f"{c.degraded_after_ms:.0f} ms"
+        safe = "-" if c.safe_after_ms is None else f"{c.safe_after_ms:.0f} ms"
+        print(
+            f"| {c.name} | {deg} | {safe} | {c.with_safety.peak_rearward:.1f} / "
+            f"{c.without_safety.peak_rearward:.1f} pp | {c.with_safety.peak_forward:.1f} / "
+            f"{c.without_safety.peak_forward:.1f} pp |"
+        )
+    plot_hil_faults(cases, out / "hil_faults.png")
 
 
 def _health(out: Path) -> None:

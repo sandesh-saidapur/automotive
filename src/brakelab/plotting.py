@@ -818,3 +818,90 @@ def plot_run_to_failure(results, path: Path) -> None:
     fig.tight_layout()
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
+
+
+def plot_hil_back_to_back(b2b, path: Path) -> None:
+    c, py = b2b.c, b2b.python
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(9, 6.5), sharex=True)
+    on = c.t[c.total > 0.02 * c.total.max()]
+    ax1.plot(c.t, c.rear_target / 1000, color="k", ls="--", lw=1, label="rear target")
+    ax1.plot(
+        py.t, py.regen / 1000, color="#2ca02c", lw=2.5, alpha=0.4, label="regen, Python reference"
+    )
+    ax1.plot(c.t, c.regen / 1000, color="#2ca02c", lw=1, label="regen, C controller over CAN")
+    ax1.plot(
+        py.t,
+        py.friction_rear / 1000,
+        color="#2a6fdb",
+        lw=2.5,
+        alpha=0.4,
+        label="caliper, Python reference",
+    )
+    ax1.plot(c.t, c.caliper / 1000, color="#2a6fdb", lw=1, label="caliper, C controller over CAN")
+    ax1.set_ylabel("Rear force (kN)")
+    ax1.legend(frameon=False, fontsize=8, loc="upper right")
+    ax1.set_title("Back-to-back: firmware in the loop against the reference model")
+    ax2.plot(py.t, py.balance_error, color="#7f7f7f", lw=2.5, alpha=0.5, label="Python reference")
+    ax2.plot(c.t, c.balance_error, color="#d62728", lw=1, label="C controller over CAN")
+    ax2.set_ylim(-3, 3)
+    ax2.axhline(0, color="k", lw=0.6)
+    ax2.set_ylabel("Balance error (pp, + = rearwards)")
+    ax2.set_xlabel("Time in the braking zone (s)")
+    ax2.legend(frameon=False, fontsize=8, loc="lower right")
+    ax2.set_xlim(on[0] - 0.2, on[-1] + 0.2)
+    for ax in (ax1, ax2):
+        ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def plot_hil_faults(cases, path: Path) -> None:
+    fig, axes = plt.subplots(2, 2, figsize=(12, 7), sharex=True)
+    for ax, case in zip(axes.ravel(), cases, strict=False):
+        on, off = case.with_safety, case.without_safety
+        ax.axvspan(case.start, case.start + 0.004, color="#9a9a9a", alpha=0.4)
+        ax.plot(off.t, off.balance_error, color="#d62728", lw=1.2, label="no safety mechanisms")
+        ax.plot(
+            on.t,
+            on.balance_error,
+            color="#2a6fdb",
+            lw=1.4,
+            label="with E2E, timeouts, plausibility",
+        )
+        ts = on.first_time_in(3)
+        if ts is not None:
+            ax.axvline(ts, color="#2a6fdb", lw=0.8, ls=":")
+            ax.text(
+                ts + 0.02,
+                0.92,
+                f"SAFE after {1000 * (ts - case.start):.0f} ms",
+                transform=ax.get_xaxis_transform(),
+                fontsize=8,
+                color="#2a6fdb",
+            )
+        ax.axhline(0, color="k", lw=0.6)
+        ax.set_ylim(-30, 60)
+        ax.set_title(case.name, fontsize=10)
+        ax.grid(alpha=0.3)
+    on0 = cases[0].with_safety
+    active = on0.t[on0.total > 0.3 * on0.total.max()]
+    for ax in axes[1]:
+        ax.set_xlabel("Time in the braking zone (s)")
+        ax.set_xlim(active[0] - 0.1, active[-1] + 0.1)
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Balance error (pp, + = rearwards)")
+    fig.suptitle("Fault injection on the CAN bus and the caliper (grey: fault starts)", y=1.03)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(
+        handles,
+        labels,
+        frameon=False,
+        fontsize=9,
+        loc="upper center",
+        ncol=2,
+        bbox_to_anchor=(0.5, 1.0),
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)

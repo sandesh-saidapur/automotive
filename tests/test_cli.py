@@ -49,3 +49,9 @@ def test_health_command(tmp_path):
         "health_signatures.png",
     ):
         assert (tmp_path / name).exists()
+
+
+def test_hil_command(tmp_path):
+    main(["hil", "--out", str(tmp_path)])
+    assert (tmp_path / "hil_back_to_back.png").exists()
+    assert (tmp_path / "hil_faults.png").exists()
