@@ -89,6 +89,8 @@ def main(argv: list[str] | None = None) -> None:
 
     bw = sub.add_parser("bbw", help="Brake-by-wire, regen limits, rear disc temperature.")
     bw.add_argument("--out", type=Path, default=Path("docs/figures"))
+    hl = sub.add_parser("health", help="Gearbox health monitoring on synthetic bench data.")
+    hl.add_argument("--out", type=Path, default=Path("docs/figures"))
     bx = sub.add_parser("bathurst", help="Lap of Mount Panorama with elevation, two cars.")
     bx.add_argument("--out", type=Path, default=Path("docs/figures"))
     cr = sub.add_parser("correlate", help="Compare the lap sim with a real F1 lap (FastF1).")
@@ -126,6 +128,8 @@ def main(argv: list[str] | None = None) -> None:
         _bathurst(args.out)
     elif args.cmd == "bbw":
         _bbw(args.out)
+    elif args.cmd == "health":
+        _health(args.out)
     elif args.cmd == "correlate":
         _correlate(args)
     print(f"\nFigures written to {args.out}/")
@@ -299,6 +303,66 @@ def _drivetrain(out: Path) -> None:
     for name, r in split.items():
         print(f"| {name} | {r.t[-1]:.1f} | {r.mean_yaw_moment():.0f} |")
     plot_split_grip(split, out / "split_grip_launch.png")
+
+
+def _health(out: Path) -> None:
+    from brakelab.bench import CRACKED_GEAR, Fault, run_bench
+    from brakelab.plotting import (
+        plot_classifier,
+        plot_detection,
+        plot_fault_signatures,
+        plot_run_to_failure,
+    )
+    from brakelab.scenarios_health import (
+        FAULTS,
+        classify,
+        run_to_failure,
+        severity_sweep,
+        train_detector,
+    )
+
+    tr = train_detector()
+    print(
+        f"Detector trained on healthy data; false-alarm rate on a new healthy run: "
+        f"{100 * tr.model.alarms(tr.healthy_test).mean():.2f}%"
+    )
+    points = severity_sweep(tr)
+    sevs = sorted({p.severity for p in points})
+    print()
+    print("Detection ROC AUC (load-normalised Mahalanobis / raw isolation forest):")
+    print("| Fault | " + " | ".join(f"severity {s:g}" for s in sevs) + " |")
+    print("|---|" + "---:|" * len(sevs))
+    for kind in FAULTS:
+        row = [p for p in points if p.fault == kind]
+        print(
+            f"| {kind} | " + " | ".join(f"{p.auc:.2f} / {p.baseline_auc:.2f}" for p in row) + " |"
+        )
+    plot_detection(points, out / "health_detection.png")
+
+    result = classify(tr)
+    print()
+    print(f"Fault classifier accuracy on unseen severities: {100 * result.accuracy:.1f}%")
+    for label, rec in result.recall.items():
+        print(f"  recall {label}: {100 * rec:.0f}%")
+    plot_classifier(result, out / "health_classifier.png")
+
+    print()
+    print("| Fault (run to failure) | Alarm on lap | Severity then | Gear named |")
+    print("|---|---:|---:|---|")
+    rtf = [run_to_failure(tr, kind) for kind in FAULTS]
+    for r in rtf:
+        lap = "-" if r.detected_lap is None else str(r.detected_lap)
+        sev = "-" if r.detected_severity is None else f"{r.detected_severity:.2f}"
+        gear = str(r.detected_gear) if r.detected_gear else "all gears"
+        print(f"| {r.fault} | {lap} | {sev} | {gear} |")
+    plot_run_to_failure(rtf, out / "health_run_to_failure.png")
+
+    healthy = run_bench(tr.lap, 1, seed=7)
+    crack = run_bench(tr.lap, 1, Fault("tooth_crack", 0.6), seed=7)
+    bearing = run_bench(tr.lap, 1, Fault("bearing", 0.5), seed=7)
+    in_gear = [i for i in range(len(healthy.gear)) if healthy.gear[i] == CRACKED_GEAR]
+    i = max(in_gear, key=lambda k: healthy.torque[k])
+    plot_fault_signatures(healthy, crack, bearing, i, out / "health_signatures.png")
 
 
 def _bbw(out: Path) -> None:

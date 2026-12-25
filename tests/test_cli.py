@@ -38,3 +38,14 @@ def test_lap_command(tmp_path):
     assert (tmp_path / "bathurst.png").exists()
     names = {p.name for p in tmp_path.iterdir()}
     assert {"lap_overview.png", "braking_zone.png", "gearing.png"} <= names
+
+
+def test_health_command(tmp_path):
+    main(["health", "--out", str(tmp_path)])
+    for name in (
+        "health_detection.png",
+        "health_classifier.png",
+        "health_run_to_failure.png",
+        "health_signatures.png",
+    ):
+        assert (tmp_path / name).exists()
