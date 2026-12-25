@@ -8,7 +8,7 @@ brakes, electric regeneration, the gearbox, clutch, drive shafts and differentia
 question it builds towards is the one race and road engineers face in every braking
 zone: how do you recover the most energy and downshift fast while keeping the car stable?
 
-This repository is at **phase 4**:
+This repository is at **phase 7**:
 
 - **Phase 1:** a quarter-car emergency-stop model with a Pacejka tyre and three ABS
   strategies, compared on four road surfaces.
@@ -23,6 +23,12 @@ This repository is at **phase 4**:
 - **Phase 4:** a lap-time simulator. Gear selection with downshifts and engine braking,
   gear ratio optimisation, the lap-time cost of shift time, and a tool that correlates
   the model against real F1 telemetry through FastF1.
+- **Phase 4b:** elevation in the lap sim, and a lap of Mount Panorama, Bathurst.
+- **Phase 5:** rear brake-by-wire that blends friction, engine braking and MGU-K regen
+  under the 2014 and 2026 F1 energy rules.
+- **Phase 6:** gearbox health monitoring with machine learning on synthetic test-bench data.
+- **Phase 7:** the brake-by-wire controller in C, run in the loop over CAN with fault
+  injection, static analysis and an ISO 26262 style safety concept.
 
 ![Braking distance against brake balance](docs/figures/balance_sweep.png)
 
@@ -509,6 +515,73 @@ gear pair is diluted in a lap-wide rate.
 For the crack, the alarms concentrate in 4th gear, so the monitor says where to look
 before the gearbox comes apart.
 
+## Phase 7 results: the controller in C, in the loop over CAN
+
+Run with `make -C firmware all` (unit tests, shared library, static analysis) and
+`brakelab hil` (the simulation drives the compiled controller over a virtual CAN bus).
+
+Phases 1 to 6 are Python models. A real brake-by-wire ECU runs C on a microcontroller,
+talks CAN and has to fail safely. Phase 7 takes the phase 5 rear blending law and turns
+it into embedded-style firmware:
+
+1. **Firmware** (`firmware/`): C99, no heap, a fixed 1 ms task, all state in one struct.
+   It splits the rear target between engine braking, MGU-K regen and the caliper, and
+   lets the fast motor trim out the slow caliper's lag (as in phase 5).
+2. **CAN protocol** (`firmware/include/bbw_can.h`): three 8-byte frames every 1 ms.
+   Forces are 0.5 N per bit. Each frame has a 4-bit alive counter and a CRC-8 (SAE J1850,
+   the polynomial AUTOSAR E2E profile 1 uses) over the payload and the CAN ID.
+3. **Safety mechanisms**: reject bad CRCs and repeated counters, go DEGRADED when data is
+   5 ms old and SAFE when it is 20 ms old, and compare the measured caliper force with a
+   model of what the command should give. SAFE hands over to the hydraulic backup and is
+   latched.
+4. **Software in the loop** (`hil.py`): Python builds the C code into a shared library and
+   calls it through ctypes, one frame at a time, with 1 ms bus latency each way. Fault
+   injectors drop, corrupt or freeze frames, or make the caliper lose pressure.
+5. **Checks**: 49 C unit test checks, gcc with `-Werror -Wconversion`, cppcheck with the
+   MISRA C:2012 addon (no findings apart from one documented advisory deviation) and clang-tidy, all in CI.
+
+The [functional safety concept](docs/safety_concept.md) does the ISO 26262 side: item
+definition, hazard analysis (a rear over-brake that spins the car rates ASIL D), safety
+goals with a 50 ms fault tolerant time, and a table mapping each requirement to the code,
+the test and the measured detection time.
+
+### Back-to-back against the reference model
+
+![Back-to-back](docs/figures/hil_back_to_back.png)
+
+The compiled controller, seen only through CAN frames, tracks the Python reference from
+phase 5 within 478 N of regen and 218 N of caliper force, 3.3% of the 14.4 kN peak. The
+difference comes from the 2 ms round trip on the bus and the 0.5 N resolution. The peak
+rearward balance error is 0.48 pp against 0.32 pp for the reference.
+
+### Fault injection
+
+![Fault injection](docs/figures/hil_faults.png)
+
+Each fault starts 0.3 s into the hardest braking zone of the lap, with the safety
+mechanisms on and then off.
+
+| Fault | DEGRADED after | SAFE after | Rearward peak, on / off | Forward peak, on / off |
+|---|---:|---:|---:|---:|
+| Lost demand frames | 7 ms | 22 ms | 0.0 / 110 pp | 7.4 / 0.1 pp |
+| Corrupted demand frames (100 ms) | 7 ms | 22 ms | 0.0 / 0.5 pp | 7.4 / 14.3 pp |
+| Frozen sender | 7 ms | 22 ms | 0.0 / 110 pp | 7.4 / 0.1 pp |
+| Caliper loses pressure | - | 47 ms | 0.0 / 0.5 pp | 24.4 / 23.4 pp |
+
+- **Stale data is the dangerous fault.** Without the timeouts, the controller keeps
+  braking the rear with the demand from the moment the frames stopped, while the real
+  demand falls as the car slows. The rear ends up with all the braking (110 pp too far
+  rearwards), which is a spin.
+- **The safe state is deliberately forward-biased.** The hydraulic backup gives 85% of the
+  rear target and engine braking is wound out, so the balance moves about 7 pp forwards.
+  The car understeers into the corner instead of spinning.
+- **Without the CRC, a corrupted burst is not dangerous here, but only by luck.** The
+  injector flips a bit worth 4 kN of rear target. A different bit would send it the
+  other way.
+- **The caliper fault is the hardest to see**, because the controller's own regen trimming
+  covers part of the lost force. It is caught after 47 ms, inside the 50 ms budget but
+  without much margin. A pressure sensor on the caliper would catch it sooner.
+
 ## How the model works
 
 **Tyre.** The Pacejka Magic Formula gives the friction coefficient as a function of
@@ -624,7 +697,13 @@ is enforced, that more regen means colder rear discs, and that regen trimming ca
 caliper lag. Phase 6 checks the bench data and oil temperatures, that a crack is only
 labelled where it can be seen, that the sideband and envelope features respond to their
 faults, the false-alarm rate, that detection improves with severity, that crack alarms
-point to 4th gear, and that the classifier works on unseen severities.
+point to 4th gear, and that the classifier works on unseen severities. Phase 7 checks
+that the Python and C CAN codecs are bit-exact, that the controller waits in INIT and then
+follows its blending law, that it matches the Python reference within 5%, that every
+communication fault reaches SAFE within 25 ms and the caliper fault within 60 ms, and
+that without the safety mechanisms stale data over-brakes the rear. The C unit tests
+(`make -C firmware test`) cover the CRC, scaling, counters, timeouts, latching and
+plausibility check.
 
 ## Quick start
 
@@ -643,6 +722,8 @@ brakelab lap                             # phase 4: lap time, gearing, engine br
 brakelab bathurst                        # phase 4b: Mount Panorama with elevation
 brakelab bbw                             # phase 5: brake-by-wire and energy recovery
 brakelab health                          # phase 6: gearbox health monitoring (ML)
+make -C firmware all                     # phase 7: C unit tests, library, MISRA checks
+brakelab hil                             # phase 7: C controller in the loop over CAN
 brakelab correlate --event Monza         # phase 4: against real telemetry (needs fastf1)
 pytest                                   # run the checks
 ```
@@ -668,8 +749,9 @@ print(f"{result.stopping_distance:.1f} m")
 | 4b | Elevation in the lap sim (gradient, crests and dips), Mount Panorama, Bathurst | Done |
 | 5 | Brake-by-wire and energy recovery: blend regeneration, friction and engine braking under power and energy limits while keeping brake balance stable; caliper and motor transients; rear disc temperature | Done |
 | 6 | Gearbox health monitoring: synthetic test-bench data (vibration, oil temperature) with injected faults, load-normalised anomaly detector, fault classifier, run-to-failure | Done |
-| 7 | Hardware in the loop: controller in C on a microcontroller, talking to the simulation over CAN; unit tests, MISRA-style checks, ISO 26262 safety concept | Next |
-| 8 | Showcase: live web dashboard, gearbox CAD layout, optional small test rig, technical write-up | |
+| 7 | Brake-by-wire controller in C, in the loop over CAN with E2E protection, timeouts and plausibility checks, fault injection, unit tests, MISRA checks, ISO 26262 safety concept | Done |
+| 7b | The same firmware on a real microcontroller (for example an STM32 with CAN), talking to the simulation through a USB-CAN adapter | Optional |
+| 8 | Showcase: live web dashboard, gearbox CAD layout, technical write-up | Next |
 
 Side quest that fits any time now: **an online tyre friction estimator** (recursive least squares
 or a small neural network on slip and deceleration signals) so the slip controller finds
@@ -702,10 +784,14 @@ src/brakelab/
   bench.py        Synthetic gearbox test bench with injected faults (phase 6)
   health.py       Features, load-normalised anomaly detector, classifier (phase 6)
   scenarios_health.py  Severity sweep, classification, run to failure (phase 6)
+  hil.py          CAN codec, ctypes wrapper, virtual bus, fault injectors, SIL loop (phase 7)
+  scenarios_hil.py  Back-to-back and fault-injection studies (phase 7)
   plotting.py     Figures
-  cli.py          `brakelab compare | balance | thermal | corner | drivetrain | lap | bathurst | bbw | health | correlate`
+  cli.py          `brakelab compare | balance | thermal | corner | drivetrain | lap | bathurst | bbw | health | hil | correlate`
+firmware/         C99 brake-by-wire controller, CAN codec, unit tests, Makefile (phase 7)
 tests/            Physics and controller checks
 docs/figures/     Generated plots
+docs/safety_concept.md  ISO 26262 style functional safety concept (phase 7)
 ```
 
 ## Limitations (for now)
@@ -727,6 +813,9 @@ docs/figures/     Generated plots
 - The phase 6 bench data is synthetic: real gearboxes have more vibration sources,
   transfer paths and sensor quirks. The pipeline (features, normalisation, detector,
   classifier) is what carries over to real data.
+- Phase 7 is software in the loop on a PC. The firmware has not run on a microcontroller
+  yet, so interrupt timing and a real CAN controller are untested, and the actuators
+  are first-order models.
 - Tyre, brake and car parameters are representative, not any manufacturer's data.
 
 ## License
